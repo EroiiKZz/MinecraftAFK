@@ -42,9 +42,10 @@
   .slot .txt { font-size:9px; line-height:1; color:#111; text-align:center; overflow:hidden; max-height:34px; }
   .slot .n { position:absolute; right:2px; bottom:0; color:#fff; font:bold 12px ui-monospace, monospace; text-shadow:1px 1px #3f3f3f; }
   #tip { position:fixed; pointer-events:none; background:#100010f0; border:2px solid #2a0a5e; border-radius:4px; padding:6px 8px; font:13px/1.4 ui-monospace, Consolas, monospace; max-width:340px; display:none; z-index:9; }
-  #tip .lore { color:#a8a8a8; }
   #tip { white-space:pre-wrap; } /* les fiches des serveurs sont faites de lignes séparées par \n */
   .hov { cursor:help; }
+  .clk { cursor:pointer; }
+  .clk:hover { text-decoration:underline; }
   #players { font:13px/1.5 ui-monospace, Consolas, monospace; }
   #players .p { display:flex; align-items:center; gap:8px; padding:1px 0; }
   #players .ping { margin-left:auto; color:var(--muted); font-size:11px; }
@@ -354,7 +355,7 @@ function slotEl (item, onClick) {
 }
 
 function showTip (e, item) {
-  placeTip(e, `<div>${item.title}</div>` + item.lore.map(l => `<div class="lore">${l ?? ''}</div>`).join(''))
+  placeTip(e, item.tip)
 }
 function placeTip (e, html) {
   const tip = $('tip')
@@ -369,6 +370,17 @@ document.addEventListener('mousemove', e => {
   const el = e.target.closest?.('.hov')
   if (el) placeTip(e, el.dataset.tip)
   else if (!e.target.closest?.('.slot')) $('tip').style.display = 'none'
+})
+
+// Clic dans un message : comme en jeu
+document.addEventListener('click', e => {
+  const el = e.target.closest?.('[data-act]')
+  if (!el || getSelection().toString()) return // une sélection de texte n'est pas un clic
+  const v = el.dataset.val
+  if (el.dataset.act === 'run') send({ type: 'chat', text: v.startsWith('/') ? v : '/' + v })
+  if (el.dataset.act === 'suggest') { $('input').value = v; $('input').focus() }
+  if (el.dataset.act === 'url') window.open(v, '_blank', 'noopener')
+  if (el.dataset.act === 'copy') navigator.clipboard?.writeText(v)
 })
 
 function renderInventory () {

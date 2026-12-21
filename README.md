@@ -34,6 +34,9 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
   (30 par défaut, 0 pour désactiver), il se déconnecte tout seul. Le chat indique pourquoi.
 - **Bulles** : passe la souris sur un pseudo, un grade ou un item partagé dans le chat pour voir ce que le jeu
   montre au survol : fiche du joueur, nom, enchantements, lore, attributs et durabilité de l'item.
+  Les items de l'inventaire et des menus ont la même bulle.
+- **Clics** : un clic sur un message fait comme en jeu : il lance la commande (ex. une mention d'item ouvre le menu
+  du serveur qui le montre en entier), met le texte dans la saisie, ouvre le lien ou copie le texte.
 - **Joueurs** : la liste Tab (tête du skin, grade, ping) sous l'inventaire, triée comme en jeu.
 - **Icônes du serveur** : si le serveur envoie un pack de ressources, le site le télécharge comme le jeu et n'en garde
   que les icônes (grades, emojis, items custom) dans `cache/` (moins de 1 Mo pour VikingCraft). Elles s'affichent

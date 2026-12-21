@@ -70,9 +70,21 @@ function render (c, pack = null, font = 'minecraft:default', depth = 0) {
   else if (c.score) body = esc(c.score.value ?? '')
   if (Array.isArray(c.extra)) body += c.extra.map(sub).join('')
   const tip = hoverTip(c.hover_event ?? c.hoverEvent, pack)
+  const click = clickAttrs(c.click_event ?? c.clickEvent)
   const st = style(c)
-  if (!st && !tip) return body
-  return `<span${st ? ` style="${st}"` : ''}${tip ? ` class="hov" data-tip="${esc(tip)}"` : ''}>${body}</span>`
+  if (!st && !tip && !click) return body
+  const cls = [tip && 'hov', click && 'clk'].filter(Boolean).join(' ')
+  return `<span${st ? ` style="${st}"` : ''}${cls ? ` class="${cls}"` : ''}${tip ? ` data-tip="${esc(tip)}"` : ''}${click}>${body}</span>`
+}
+
+// Clic comme en jeu : la page lance la commande, la met dans la saisie, ouvre le lien ou copie le texte
+const CLICKS = { run_command: 'run', suggest_command: 'suggest', open_url: 'url', copy_to_clipboard: 'copy' }
+function clickAttrs (ce) {
+  const act = CLICKS[ce?.action]
+  const value = ce?.command ?? ce?.url ?? ce?.value // 1.21.5+ : command / url ; avant : value
+  if (!act || value == null) return ''
+  if (act === 'url' && !/^https?:\/\//i.test(value)) return ''
+  return ` data-act="${act}" data-val="${esc(value)}"`
 }
 
 function hoverTip (h, pack) {
@@ -129,4 +141,4 @@ function itemTip (it, pack) {
   return lines.map(l => `<div>${l}</div>`).join('')
 }
 
-module.exports = { render, esc }
+module.exports = { render, esc, itemTip }

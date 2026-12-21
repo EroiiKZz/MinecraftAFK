@@ -48,3 +48,9 @@ const javaUtf8 = require('./mutf8')
 assert.strictEqual(javaUtf8(Buffer.from([0x41, 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]), 0, 7), 'A😀')
 
 console.log('codes § et chaînes Java : OK')
+
+// Clics : commande (format 1.21.5+ et ancien), lien http seulement
+assert(render({ text: '[Elytra]', click_event: { action: 'run_command', command: '/invshare abc' } }).includes('class="clk" data-act="run" data-val="/invshare abc"'))
+assert(render({ text: 'x', clickEvent: { action: 'suggest_command', value: '/msg Bob ' } }).includes('data-act="suggest" data-val="/msg Bob "'))
+assert(!render({ text: 'x', click_event: { action: 'open_url', url: 'javascript:alert(1)' } }).includes('data-act'))
+console.log('clics : OK')

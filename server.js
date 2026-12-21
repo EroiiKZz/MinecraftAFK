@@ -9,7 +9,7 @@ const mineflayer = require('mineflayer')
 const { WebSocketServer } = require('ws')
 // Réglages : config.json (les tiens, non suivi par git), sinon les valeurs par défaut de config.example.json
 const config = require(fs.existsSync(path.join(__dirname, 'config.json')) ? './config.json' : './config.example.json')
-const { render, esc } = require('./chathtml')
+const { render, esc, itemTip } = require('./chathtml')
 const packs = require('./pack')
 
 // Liste des serveurs, modifiée depuis la page et enregistrée dans servers.json
@@ -211,15 +211,31 @@ function textHTML (value) {
   try { return render(require('prismarine-chat')(bot.registry).fromNotch(value).json, pack) } catch { return esc(value) }
 }
 
+// Bulle d'un item de l'inventaire ou d'un menu : même rendu que les items partagés dans le chat
 function itemJSON (item) {
   if (!item) return null
-  const lore = item.customLore
+  const Chat = require('prismarine-chat')(bot.registry)
+  const json = v => { try { return Chat.fromNotch(v).json } catch { return String(v) } }
+  const comp = name => item.componentMap?.get(name)?.data
+  const ench = name => {
+    const list = item.componentMap ? comp(name)?.enchantments : name === 'enchantments' && item.enchants?.map(e => ({ name: e.name, level: e.lvl }))
+    return Array.isArray(list) && list.length ? Object.fromEntries(list.map(e => [e.name ?? bot.registry.enchantments[e.id]?.name ?? String(e.id), e.level])) : undefined
+  }
+  const components = {
+    custom_name: item.customName != null ? json(item.customName) : undefined,
+    item_name: comp('item_name') != null ? json(comp('item_name')) : undefined,
+    lore: Array.isArray(item.customLore) ? item.customLore.map(json) : undefined,
+    enchantments: ench('enchantments'),
+    stored_enchantments: ench('stored_enchantments'),
+    damage: comp('damage'),
+    max_damage: comp('max_damage'),
+    unbreakable: item.componentMap?.has('unbreakable') ? {} : undefined
+  }
   return {
     name: item.name,
     count: item.count,
-    title: textHTML(item.customName) ?? esc(item.displayName),
-    icon: pack?.items[item.componentMap?.get('item_model')?.data] ?? null, // item custom du pack
-    lore: Array.isArray(lore) ? lore.map(textHTML) : []
+    icon: pack?.items[comp('item_model')] ?? null, // item custom du pack
+    tip: itemTip({ id: 'minecraft:' + item.name, count: 1, components }, pack)
   }
 }
 
