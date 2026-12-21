@@ -1,0 +1,85 @@
+# Client web AFK
+
+Un bot [mineflayer](https://github.com/PrismarineJS/mineflayer) se connecte au serveur avec ton pseudo (mode crack),
+tape `/login` tout seul, et une page web te montre le chat, ton inventaire et les menus du lobby.
+
+## Installer
+
+Il faut [Node.js](https://nodejs.org) 22 ou plus, et Java 17 ou plus pour les versions récentes (voir [Version](#version)).
+
+```powershell
+git clone https://github.com/EroiiKZz/MinecraftAFK.git
+cd MinecraftAFK
+npm install
+New-Item -ItemType Directory -Force viaproxy
+Invoke-WebRequest https://github.com/ViaVersion/ViaProxy/releases/download/v3.5.1/ViaProxy-3.5.1.jar -OutFile viaproxy/ViaProxy.jar
+```
+
+## Lancer
+
+1. `npm start`.
+2. Ouvre http://localhost:3000 et ajoute un serveur (la fenêtre s'ouvre toute seule la première fois).
+
+Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé.
+
+## Utiliser
+
+- **Chat** : tape un message ou une commande (`/warp afk`…), Entrée. Flèche haut = commandes précédentes.
+- **Lobby** : clique sur l'objet de la barre du bas (boussole…) pour l'utiliser, le menu s'ouvre au-dessus,
+  clique sur le serveur voulu.
+- **Serveurs** : bouton « Serveurs » en haut pour ajouter, modifier ou supprimer un serveur
+  (nom, adresse, port, pseudo, mot de passe `/login`, version). La liste est enregistrée dans `servers.json`.
+  Choisis le serveur dans la liste déroulante puis « Connecter » / « Déconnecter ». Le `/login` est tapé tout seul.
+- **Sécurité dégâts** : si le bot prend des coups sans pause de plus de 5 s pendant `damageDisconnectSeconds` secondes
+  (30 par défaut, 0 pour désactiver), il se déconnecte tout seul. Le chat indique pourquoi.
+- **Bulles** : passe la souris sur un pseudo, un grade ou un item partagé dans le chat pour voir ce que le jeu
+  montre au survol : fiche du joueur, nom, enchantements, lore, attributs et durabilité de l'item.
+- **Joueurs** : la liste Tab (tête du skin, grade, ping) sous l'inventaire, triée comme en jeu.
+- **Icônes du serveur** : si le serveur envoie un pack de ressources, le site le télécharge comme le jeu et n'en garde
+  que les icônes (grades, emojis, items custom) dans `cache/` (moins de 1 Mo pour VikingCraft). Elles s'affichent
+  dans le chat, la liste des joueurs, la recherche et l'inventaire. Les items en 3D gardent l'icône vanilla.
+- **Bandeau** : barres de boss et barre d'action en haut, tableau de droite (scoreboard) au-dessus de l'inventaire.
+- **Alertes** : bouton « Alertes » en haut. Un message qui contient ton pseudo ou un mot de `alertWords`
+  (messages privés par défaut) est surligné, fait un bip, et envoie une notification si l'onglet est caché.
+  Le son ne marche qu'après un premier clic dans la page (règle des navigateurs).
+- **Recherche** : le champ au-dessus du chat cherche dans tout l'historique du serveur choisi dans la liste
+  (sans tenir compte des majuscules ni des accents), du plus récent au plus ancien. Elle couvre les logs du site
+  et l'historique de [Parloir](#parloir). « Retour au chat » ou Échap pour revenir.
+- **Logs** : tout le chat, les messages envoyés et les événements (kick, déconnexion…) vont dans `logs/AAAA-MM-JJ.log`.
+  Les lignes d'alerte commencent par `[!]`. Les mots de passe des serveurs et les arguments de `/login` sont masqués.
+
+## Version
+
+Mineflayer gère jusqu'à la **26.1**. Pour les versions plus récentes (26.2, 26.3, 26.4, 26.4.1, marquées « via ViaProxy »
+dans la liste), le site lance tout seul [ViaProxy](https://github.com/ViaVersion/ViaProxy) en arrière-plan :
+le bot se connecte en 26.1 à ViaProxy, qui traduit vers la version du serveur. ViaProxy s'arrête avec la connexion.
+
+Il faut `viaproxy/ViaProxy.jar` (version 3.5.1, jusqu'à la 26.4.1, voir [Installer](#installer)) et Java 17 ou plus.
+Choisis la version **exacte** du serveur : un serveur 26.4.1 refuse la 26.4 (« Incompatible client! Please use 26.4.1 »).
+
+Pour une version sortie après, remplace `ViaProxy.jar` par la dernière [release officielle](https://github.com/ViaVersion/ViaProxy/releases) et ajoute la version dans `proxyVersions` (voir [Réglages](#réglages)).
+Quand mineflayer gérera ces versions nativement (`npm update`), elles apparaîtront aussi sans « via ViaProxy ».
+
+## Parloir
+
+Si `parloirDir` (dans `config.json`) pointe vers le dossier `parloir` d'Aeternum, la recherche inclut aussi l'historique
+de chat enregistré en jeu par Parloir (`historique-<profil>.jsonl`). Pour chaque serveur, le champ « Historique Parloir »
+choisit le profil : en auto, celui dont le nom apparaît dans l'adresse (`vikingcraft` pour `play.vikingcraft.fr`),
+sinon `default`, comme Parloir. Le fichier est seulement lu, jamais modifié.
+
+## Réglages
+
+Les valeurs par défaut sont dans `config.example.json`. Pour les changer, copie-le en `config.json` et modifie la copie :
+elle n'est pas envoyée sur git.
+
+
+- `damageDisconnectSeconds` : sécurité dégâts (voir plus haut).
+- `alertWords` : mots qui déclenchent une alerte, en plus de ton pseudo.
+- `proxyVersions` : versions jouées via ViaProxy. `viaProxyPort` : port local de ViaProxy (25570).
+- `parloirDir` : dossier de l'historique Parloir (vide ou absent = pas de lien).
+- `webHost` / `webPort` : adresse et port de la page.
+
+## Accès depuis un autre appareil
+
+Par défaut la page n'est ouverte que sur ce PC (`webHost: 127.0.0.1`), car elle n'a pas de mot de passe :
+quiconque l'ouvre contrôle ton compte. Pour l'ouvrir au réseau local, mets `"webHost": "0.0.0.0"`.

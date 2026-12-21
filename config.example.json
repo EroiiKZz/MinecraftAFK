@@ -1,0 +1,18 @@
+{
+  "damageDisconnectSeconds": 30,
+  "alertWords": [
+    "whispers to you",
+    "-> me]",
+    "-> moi]"
+  ],
+  "proxyVersions": [
+    "26.2",
+    "26.3",
+    "26.4",
+    "26.4.1"
+  ],
+  "viaProxyPort": 25570,
+  "webHost": "127.0.0.1",
+  "webPort": 3000,
+  "parloirDir": ""
+}

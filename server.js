@@ -1,0 +1,439 @@
+const http = require('http')
+const fs = require('fs')
+const path = require('path')
+const crypto = require('crypto')
+const net = require('net')
+const { spawn } = require('child_process')
+const mineflayer = require('mineflayer')
+const { WebSocketServer } = require('ws')
+// Réglages : config.json (les tiens, non suivi par git), sinon les valeurs par défaut de config.example.json
+const config = require(fs.existsSync(path.join(__dirname, 'config.json')) ? './config.json' : './config.example.json')
+const { render, esc } = require('./chathtml')
+const packs = require('./pack')
+
+// Liste des serveurs, modifiée depuis la page et enregistrée dans servers.json
+const SERVERS = path.join(__dirname, 'servers.json')
+const store = fs.existsSync(SERVERS) ? JSON.parse(fs.readFileSync(SERVERS, 'utf8')) : { servers: [], last: null }
+function saveStore () {
+  fs.writeFileSync(SERVERS + '.tmp', JSON.stringify(store, null, 2))
+  fs.renameSync(SERVERS + '.tmp', SERVERS) // un arrêt en pleine écriture ne corrompt pas la liste
+}
+let profile = null // serveur de la connexion en cours
+
+// Versions plus récentes que mineflayer : le bot parle sa dernière version à ViaProxy, qui traduit vers la version du serveur
+const NATIVE = mineflayer.testedVersions.at(-1)
+const proxyVersions = config.proxyVersions ?? []
+const allVersions = [...mineflayer.testedVersions, ...proxyVersions]
+const VIAPROXY = path.join(__dirname, 'viaproxy', 'ViaProxy.jar')
+const PROXY_PORT = config.viaProxyPort ?? 25570
+let proxy = null
+function stopProxy () {
+  proxy?.kill()
+  proxy = null
+}
+process.on('exit', stopProxy) // ViaProxy ne doit pas survivre à server.js
+process.on('SIGINT', () => process.exit())
+
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const portOpen = port => new Promise(resolve => {
+  const s = net.connect(port, '127.0.0.1', () => { s.destroy(); resolve(true) })
+  s.on('error', () => resolve(false))
+})
+
+async function startProxy (p) {
+  if (!fs.existsSync(VIAPROXY)) throw new Error('ViaProxy introuvable : place ViaProxy.jar dans le dossier viaproxy/ (voir README).')
+  if (await portOpen(PROXY_PORT)) throw new Error(`Le port ${PROXY_PORT} est déjà pris (un ancien ViaProxy ?). Change viaProxyPort dans config.json.`)
+  let lastLine = '', errorLine = '', spawnError = null
+  const child = proxy = spawn('java', ['-jar', VIAPROXY, 'cli',
+    '--bind-address', `127.0.0.1:${PROXY_PORT}`,
+    '--backend-address', `${p.host}:${p.port}`,
+    // guillemets : ViaProxy lit ses options en YAML, et 26.3 sans guillemets devient un nombre (plantage)
+    '--backend-version', JSON.stringify(p.version)], { cwd: path.dirname(VIAPROXY) })
+  const onOutput = d => {
+    for (const line of String(d).replace(/\x1b\[[0-9;]*m/g, '').split('\n').map(l => l.trim()).filter(Boolean)) {
+      lastLine = line
+      if (!errorLine && /Exception|\/ERROR\]/.test(line)) errorLine = line.replace(/^.*?\]: ?/, '')
+    }
+  }
+  child.stdout.on('data', onOutput)
+  child.stderr.on('data', onOutput)
+  child.on('error', e => { spawnError = e })
+  for (let i = 0; i < 60; i++) { // démarrage : 2 à 10 s
+    if (spawnError) throw new Error(`Java introuvable pour lancer ViaProxy (${spawnError.message}).`)
+    // ViaProxy peut planter sans s'arrêter : sa première erreur suffit pour abandonner
+    if (errorLine) throw new Error(`Erreur de ViaProxy : ${errorLine}`)
+    if (child.exitCode !== null) throw new Error(`ViaProxy s'est arrêté : ${lastLine}`)
+    if (proxy !== child) throw new Error('Connexion annulée.')
+    if (await portOpen(PROXY_PORT)) return
+    await sleep(500)
+  }
+  throw new Error(`ViaProxy ne répond pas après 30 s : ${lastLine}`)
+}
+
+// Historique Parloir (mod Aeternum) : un fichier historique-<profil>.jsonl par profil de serveur
+const parloirIds = () => {
+  try { return fs.readdirSync(config.parloirDir).map(f => f.match(/^historique-(.+)\.jsonl$/)?.[1]).filter(Boolean) } catch { return [] }
+}
+// '' = auto, '-' = aucun, sinon le profil Parloir choisi
+// shortcut: l'auto cherche l'id du profil Parloir dans l'adresse (Parloir, lui, utilise son champ « match ») ; sinon le choisir à la main
+function parloirOf (s) {
+  if (!config.parloirDir || s.parloir === '-') return null
+  if (s.parloir) return s.parloir
+  const ids = parloirIds()
+  // comme Parloir : le profil qui correspond à l'adresse, sinon son profil « default »
+  return ids.find(id => id !== 'default' && s.host.toLowerCase().includes(id.toLowerCase())) ?? (ids.includes('default') ? 'default' : null)
+}
+
+const serversMsg = () => ({
+  type: 'servers',
+  servers: store.servers.map(s => ({ ...s, parloirResolved: parloirOf(s) })),
+  current: profile?.id ?? null,
+  last: store.last,
+  versions: allVersions,
+  proxyVersions,
+  parloirIds: parloirIds()
+})
+
+// Ce qui arrive de la page est vérifié avant d'être enregistré
+function cleanServer (s) {
+  const host = String(s.host ?? '').trim()
+  const port = Number(s.port || 25565)
+  const username = String(s.username ?? '').trim()
+  const version = String(s.version ?? '')
+  if (!host) throw new Error('Adresse manquante.')
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Port invalide (1 à 65535).')
+  if (!/^[A-Za-z0-9_]{1,16}$/.test(username)) throw new Error('Pseudo invalide : 1 à 16 lettres, chiffres ou _.')
+  if (version && !allVersions.includes(version)) throw new Error(`Version ${version} non gérée.`)
+  const parloir = String(s.parloir ?? '')
+  if (parloir && parloir !== '-' && !/^[A-Za-z0-9_-]+$/.test(parloir)) throw new Error('Profil Parloir invalide.')
+  return { id: String(s.id || crypto.randomUUID()), name: String(s.name ?? '').trim() || host, host, port, username, password: String(s.password ?? ''), version, parloir }
+}
+
+const page = fs.readFileSync(path.join(__dirname, 'index.html'))
+const server = http.createServer((req, res) => {
+  const m = req.url.match(/^\/pack\/([^/]+)\/([^/?]+)$/) // icônes extraites du pack de ressources du serveur
+  if (m) {
+    const f = packs.file(m[1], m[2])
+    res.writeHead(f ? 200 : 404, f ? { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=31536000, immutable' } : {})
+    return f ? fs.createReadStream(f).pipe(res) : res.end()
+  }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+  res.end(page)
+})
+const wss = new WebSocketServer({ server })
+
+let bot = null
+let status = 'déconnecté'
+const history = [] // 200 dernières lignes, renvoyées à chaque nouvel onglet
+
+const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg))
+const broadcast = msg => wss.clients.forEach(ws => send(ws, msg))
+
+// Logs texte : un fichier par jour dans logs/, horodaté à l'heure locale
+const LOGS = path.join(__dirname, 'logs')
+fs.mkdirSync(LOGS, { recursive: true })
+function writeLog (text) {
+  const now = new Date().toLocaleString('sv-SE') // « 2026-12-21 11:13:58 »
+  // un serveur peut renvoyer la commande /login ; mots de passe de moins de 4 caractères non masqués (ils masqueraient du texte normal)
+  for (const s of store.servers) if (s.password?.length >= 4) text = text.replaceAll(s.password, '****')
+  // {Nom du serveur} : la recherche retrouve les lignes de chaque serveur
+  fs.appendFileSync(path.join(LOGS, now.slice(0, 10) + '.log'), `[${now.slice(11)}] ${profile ? `{${profile.name}} ` : ''}${text}\n`)
+}
+
+// Recherche dans l'historique d'un serveur : logs du site + historique Parloir. Sans accents ni majuscules.
+// shortcut: relit les fichiers à chaque recherche (~0,5 s pour 30 Mo) ; mettre en cache si l'historique grossit beaucoup
+const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+function search (s, query) {
+  const q = norm(query.trim())
+  if (!q) return { total: 0, results: [] }
+  const results = []
+  for (const f of fs.readdirSync(LOGS).filter(f => /^\d{4}-\d\d-\d\d\.log$/.test(f))) {
+    for (const line of fs.readFileSync(path.join(LOGS, f), 'utf8').split('\n')) {
+      const m = line.match(/^\[(\d\d:\d\d:\d\d)\] \{(.+?)\} (.*)$/)
+      if (m && m[2] === s.name && norm(m[3]).includes(q)) results.push({ time: new Date(`${f.slice(0, 10)}T${m[1]}`).getTime(), source: 'site', html: esc(m[3]) })
+    }
+  }
+  const id = parloirOf(s)
+  const file = id && path.join(config.parloirDir, `historique-${id}.jsonl`)
+  if (file && fs.existsSync(file)) {
+    // Journal Parloir : « en-tête<TAB>message » ; un en-tête « replaces » remplace un message plus ancien (empilement x2…)
+    const kept = new Map()
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      const tab = line.indexOf('\t')
+      if (tab < 0) continue
+      let head
+      try { head = JSON.parse(line.slice(0, tab)) } catch { continue }
+      if (head.replaces) kept.delete(head.replaces)
+      if (head.id != null) kept.set(head.id, line.slice(tab + 1))
+    }
+    const pk = packs.forServer(s.id)
+    for (const payload of kept.values()) {
+      let e
+      try { e = JSON.parse(payload) } catch { continue }
+      if (!e.raw || !norm(e.raw).includes(q)) continue
+      let html
+      try { html = render(e.body, pk) } catch { html = esc(e.raw) }
+      results.push({ time: e.time ?? 0, source: 'parloir', html: html + (e.count > 1 ? ` <i style="color:#aaa">x${e.count}</i>` : '') })
+    }
+  }
+  results.sort((a, b) => b.time - a.time)
+  return { total: results.length, results: results.slice(0, 300) }
+}
+
+function log (html, text, alert = false) {
+  history.push({ html, alert })
+  if (history.length > 200) history.shift()
+  broadcast({ type: 'chat', html, alert })
+  writeLog((alert ? '[!] ' : '') + text)
+}
+const sys = text => log(`<i style="color:#aaa">» ${esc(text)}</i>`, '» ' + text)
+let pack = null // icônes du pack de ressources du serveur en cours
+const msgHTML = m => { try { return m?.json ? render(m.json, pack) : esc(String(m)) } catch { return esc(String(m)) } }
+
+// Alerte : ton pseudo ou un mot de config.alertWords (MP…), sauf tes propres messages
+let lastSent = { text: '', at: 0 }
+let spawnedAt = 0
+function isAlert (text, sender) {
+  if (sender && sender === bot?.player?.uuid) return false
+  if (Date.now() - spawnedAt < 10000) return false // messages de bienvenue / connexion
+  // shortcut: l'écho de ce qu'on vient d'envoyer (< 3 s) est ignoré ; si le serveur reformate le message, il peut alerter
+  if (Date.now() - lastSent.at < 3000 && lastSent.text && text.includes(lastSent.text)) return false
+  const t = text.toLowerCase()
+  return [profile.username, ...(config.alertWords ?? [])].some(w => t.includes(w.toLowerCase()))
+}
+
+function setStatus (s) { status = s; broadcast({ type: 'status', status }) }
+
+// Texte Minecraft (JSON, NBT ou chaîne) -> HTML coloré
+function textHTML (value) {
+  if (value == null) return null
+  try { return render(require('prismarine-chat')(bot.registry).fromNotch(value).json, pack) } catch { return esc(value) }
+}
+
+function itemJSON (item) {
+  if (!item) return null
+  const lore = item.customLore
+  return {
+    name: item.name,
+    count: item.count,
+    title: textHTML(item.customName) ?? esc(item.displayName),
+    icon: pack?.items[item.componentMap?.get('item_model')?.data] ?? null, // item custom du pack
+    lore: Array.isArray(lore) ? lore.map(textHTML) : []
+  }
+}
+
+function inventoryState () {
+  if (!bot?.inventory) return { type: 'inventory', window: null, slots: [], held: 0 }
+  const w = bot.currentWindow
+  return {
+    type: 'inventory',
+    held: bot.quickBarSlot,
+    // fenêtre ouverte (menu du lobby, coffre…) : ses slots + l'inventaire du joueur à la suite
+    window: w ? { title: textHTML(w.title) ?? esc(w.type), size: w.inventoryStart, slots: w.slots.slice(0, w.inventoryStart).map(itemJSON) } : null,
+    // 36 slots du joueur (27 sac + 9 barre) ; fenêtre ouverte : mineflayer ne les met à jour que dans la fenêtre
+    slots: (w ? w.slots.slice(w.inventoryStart, w.inventoryStart + 36) : bot.inventory.slots.slice(9, 45)).map(itemJSON)
+  }
+}
+
+let pending = null
+function pushInventory () { // regroupe les rafales de updateSlot
+  clearTimeout(pending)
+  pending = setTimeout(() => broadcast(inventoryState()), 50)
+}
+
+// Bandeau : barre d'action (effacée après 10 s sans mise à jour), tableau de droite, barres de boss
+let actionBar = null, actionBarTimer = null
+function hudState () {
+  if (status !== 'connecté') return { type: 'hud', actionBar: null, sidebar: null, bossBars: [], players: [] }
+  const sb = bot.scoreboard.sidebar
+  return {
+    type: 'hud',
+    actionBar,
+    sidebar: sb ? { title: msgHTML(sb.title), lines: sb.items.map(i => ({ html: msgHTML(i.displayName), value: i.value })) } : null,
+    bossBars: bot.bossBars.map(b => ({ html: msgHTML(b.title), health: b.health, color: b.color })),
+    players: playersList()
+  }
+}
+// Liste Tab : nom affiché par le serveur (grade, icônes), sinon préfixe + nom de l'équipe ; tri comme le jeu (équipe puis pseudo)
+function playersList () {
+  return Object.values(bot.players).filter(p => p.listed !== false).map(p => {
+    const team = bot.teamMap[p.username]
+    const custom = p.displayName && p.displayName.toString() !== p.username
+    return {
+      name: p.username,
+      // team.displayName() de mineflayer ne met pas à jour .json : on assemble préfixe + pseudo + suffixe
+      html: custom || !team ? msgHTML(p.displayName ?? p.username)
+        : render({ text: '', extra: [team.prefix?.json ?? '', { text: p.username, color: team.color ?? undefined }, team.suffix?.json ?? ''] }, pack),
+      ping: p.ping,
+      skin: /^https?:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]+$/.test(p.skinData?.url ?? '') ? p.skinData.url : null, // tête : skin officiel envoyé par le serveur
+      sort: (team?.team ?? '') + '\u0000' + p.username.toLowerCase()
+    }
+  }).sort((a, b) => a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0).map(({ sort, ...p }) => p)
+}
+let pendingHud = null
+function pushHud () {
+  clearTimeout(pendingHud)
+  pendingHud = setTimeout(() => broadcast(hudState()), 100)
+}
+
+let connectSeq = 0 // une nouvelle connexion ou une déconnexion annule celle en cours de préparation
+function disconnect () {
+  connectSeq++
+  if (bot) return bot.quit() // ViaProxy est arrêté au « end » du bot, une fois la déconnexion propre faite
+  setStatus('déconnecté')
+  stopProxy()
+}
+
+async function connect (id) {
+  const p = store.servers.find(s => s.id === id)
+  if (!p) return sys('Choisis un serveur dans la liste.')
+  const seq = ++connectSeq
+  if (bot) { const old = bot; bot = null; old.end() } // bot = null avant : son « end » ne doit pas toucher la nouvelle connexion
+  stopProxy()
+  profile = p
+  pack = packs.forServer(p.id)
+  store.last = p.id
+  saveStore()
+  broadcast(serversMsg())
+  setStatus('connexion…')
+  sys(`Connexion à ${p.name} (${p.host}:${p.port}) en tant que ${p.username}`)
+  let target = { host: p.host, port: p.port, version: p.version || false }
+  if (proxyVersions.includes(p.version)) {
+    sys(`Démarrage de ViaProxy (${NATIVE} → ${p.version})…`)
+    try { await startProxy(p) } catch (e) {
+      if (seq !== connectSeq) return
+      stopProxy()
+      setStatus('déconnecté')
+      return sys(e.message)
+    }
+    if (seq !== connectSeq) return
+    target = { host: '127.0.0.1', port: PROXY_PORT, version: NATIVE }
+  }
+  const b = bot = mineflayer.createBot({ ...target, username: p.username, auth: 'offline' })
+
+  b.once('spawn', () => {
+    setStatus('connecté')
+    spawnedAt = Date.now()
+    if (p.password) setTimeout(() => b.chat(`/login ${p.password}`), 1500)
+    b.inventory.on('updateSlot', pushInventory)
+    pushInventory()
+    pushHud()
+  })
+  const setActionBar = html => {
+    actionBar = html
+    clearTimeout(actionBarTimer)
+    actionBarTimer = setTimeout(() => { actionBar = null; pushHud() }, 10000)
+    pushHud()
+  }
+  // Pack de ressources : on télécharge le pack comme le jeu, pour ses icônes (grades, emojis, items custom)
+  const onPack = data => packs.fromUrl(data.url, data.hash).then(pk => {
+    if (bot !== b || !pk) return
+    if (pack?.key !== pk.key) sys(`Icônes du pack de ressources chargées (${Object.keys(pk.items).length} items custom).`)
+    pack = pk
+    packs.link(p.id, pk.key)
+    pushInventory()
+    pushHud()
+  }).catch(e => sys(`Pack de ressources ignoré : ${e.message}`))
+  b._client.on('add_resource_pack', onPack) // 1.20.3+
+  b._client.on('resource_pack_send', onPack) // avant
+  // La barre d'action arrive soit en message système (position game_info), soit en paquet dédié que mineflayer ignore
+  b._client.on('action_bar', packet => setActionBar(textHTML(packet.text)))
+  b.on('message', (msg, position, sender) => {
+    if (position === 'game_info') return setActionBar(msgHTML(msg))
+    const text = msg.toString()
+    log(msgHTML(msg), text, isAlert(text, sender))
+  })
+  for (const e of ['scoreboardCreated', 'scoreboardDeleted', 'scoreboardTitleChanged', 'scoreUpdated', 'scoreRemoved', 'scoreboardPosition',
+    'teamCreated', 'teamRemoved', 'teamUpdated', 'teamMemberAdded', 'teamMemberRemoved', 'bossBarCreated', 'bossBarUpdated', 'bossBarDeleted',
+    'playerJoined', 'playerUpdated', 'playerLeft']) b.on(e, pushHud)
+  b.on('windowOpen', w => { w.on('updateSlot', pushInventory); pushInventory() })
+  b.on('windowClose', pushInventory)
+  b.on('heldItemChanged', pushInventory)
+  // Dégâts continus : une série de coups espacés de moins de 5 s qui dure plus de damageDisconnectSeconds -> déconnexion
+  let lastHealth = null, streakStart = 0, lastHit = 0
+  b.on('health', () => {
+    broadcast({ type: 'health', health: b.health, food: b.food })
+    const now = Date.now()
+    if (lastHealth != null && b.health < lastHealth) {
+      if (now - lastHit > 5000) streakStart = now
+      lastHit = now
+      const limit = (config.damageDisconnectSeconds ?? 30) * 1000
+      if (limit > 0 && now - streakStart >= limit) {
+        sys(`Dégâts continus depuis ${Math.round((now - streakStart) / 1000)} s (vie ${Math.round(b.health)}/20) : déconnexion de sécurité`)
+        b.quit()
+      }
+    }
+    lastHealth = b.health
+  })
+  b.on('kicked', reason => sys(`Expulsé : ${textHTML(reason)?.replace(/<[^>]+>/g, '') ?? reason}`))
+  b.on('error', err => sys(`Erreur : ${err.message}`))
+  b.on('end', reason => {
+    if (bot !== b) return // ancien bot remplacé par une nouvelle connexion
+    stopProxy()
+    setStatus('déconnecté')
+    sys(`Déconnecté (${reason})`)
+    pushInventory()
+    pushHud()
+  })
+}
+
+wss.on('connection', ws => {
+  send(ws, { type: 'init', history, status })
+  send(ws, serversMsg())
+  if (bot?.health != null) send(ws, { type: 'health', health: bot.health, food: bot.food })
+  send(ws, inventoryState())
+  send(ws, hudState())
+  ws.on('message', raw => {
+    let m
+    try { m = JSON.parse(raw) } catch { return }
+    if (m.type === 'connect') return connect(m.id)
+    if (m.type === 'disconnect') return disconnect()
+    if (m.type === 'search') {
+      const s = store.servers.find(x => x.id === m.id)
+      if (!s) return send(ws, { type: 'error', message: 'Choisis un serveur pour chercher dans son historique.' })
+      try {
+        return send(ws, { type: 'searchResults', query: m.query, server: s.name, parloir: parloirOf(s), ...search(s, String(m.query ?? '')) })
+      } catch (e) { return send(ws, { type: 'error', message: `Recherche impossible : ${e.message}` }) }
+    }
+    if (m.type === 'saveServer') {
+      try {
+        const s = cleanServer(m.server ?? {})
+        const i = store.servers.findIndex(x => x.id === s.id)
+        if (i >= 0) store.servers[i] = s; else store.servers.push(s)
+        saveStore()
+        broadcast(serversMsg())
+        send(ws, { type: 'saved', id: s.id })
+      } catch (e) { send(ws, { type: 'error', message: e.message }) }
+      return
+    }
+    if (m.type === 'deleteServer') {
+      store.servers = store.servers.filter(s => s.id !== m.id)
+      if (store.last === m.id) store.last = null
+      saveStore()
+      return broadcast(serversMsg())
+    }
+    if (!bot?.entity) return sys('Pas connecté.')
+    try {
+      if (m.type === 'chat' && m.text.trim()) {
+        const text = m.text.trim()
+        lastSent = { text, at: Date.now() }
+        writeLog('[envoyé] ' + text.replace(/^(\/(?:login|l|register|reg|changepassword)\s).*/i, '$1****')) // pas de mot de passe dans les logs
+        bot.chat(text)
+      }
+      if (m.type === 'click') {
+        // index 0-35 de l'inventaire joueur = slot 9+ sans fenêtre, inventoryStart+ avec fenêtre ouverte
+        const w = bot.currentWindow
+        const slot = m.area === 'window' ? m.index : (w ? w.inventoryStart : 9) + m.index
+        bot.clickWindow(slot, m.button ? 1 : 0, 0).catch(e => sys(`Clic refusé : ${e.message}`))
+      }
+      // Barre rapide : sélectionner puis clic droit (boussole du lobby, etc.)
+      if (m.type === 'use') { bot.setQuickBarSlot(m.hotbar); bot.activateItem() }
+      if (m.type === 'close' && bot.currentWindow) bot.closeWindow(bot.currentWindow)
+    } catch (e) { sys(`Erreur : ${e.message}`) }
+  })
+})
+
+server.listen(config.webPort, config.webHost, () => {
+  console.log(`Interface : http://${config.webHost === '0.0.0.0' ? 'localhost' : config.webHost}:${config.webPort}`)
+  if (store.last) connect(store.last) // reprend le dernier serveur utilisé au lancement
+})
