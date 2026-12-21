@@ -24,8 +24,26 @@ function style (c) {
   return s.join(';')
 }
 
+// Codes « § » hérités, encore lus par le jeu dans le texte : §a couleur, §l gras, §r remise à zéro, §x§r§r§g§g§b§b hexa
+const LEGACY = '0123456789abcdef'.split('').reduce((m, c, i) => ({ ...m, [c]: Object.keys(COLORS)[i] }), {})
+function legacy (s, pack, font) {
+  let st = {}
+  let out = ''
+  for (const part of s.split(/(§x(?:§[0-9a-f]){6}|§[^])/i)) { // comme le jeu, un code inconnu (§i…) disparaît aussi
+    const code = part.length > 1 && part[0] === '§' ? part.slice(1).toLowerCase() : null
+    if (code == null) { if (part) out += (style(st) ? `<span style="${style(st)}">${text(part, pack, font, false)}</span>` : text(part, pack, font, false)); continue }
+    if (code.length > 1) st = { color: '#' + code.replace(/[x§]/g, '') }
+    else if (LEGACY[code]) st = { color: LEGACY[code] } // une couleur efface aussi gras, italique…
+    else if (code === 'r') st = {}
+    else if (!'klmno'.includes(code)) continue
+    else st = { ...st, ...{ l: { bold: true }, o: { italic: true }, n: { underlined: true }, m: { strikethrough: true } }[code] }
+  }
+  return out
+}
+
 // pack : icônes du serveur ({ fonts: { 'minecraft:default': { caractère: html } } }), ou null
-function text (s, pack, font) {
+function text (s, pack, font, codes = true) {
+  if (codes && s.includes('§')) return legacy(s, pack, font)
   const glyphs = pack?.fonts[font]
   if (!glyphs) return esc(s)
   let out = ''

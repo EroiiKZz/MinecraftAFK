@@ -38,7 +38,7 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
 - **Icônes du serveur** : si le serveur envoie un pack de ressources, le site le télécharge comme le jeu et n'en garde
   que les icônes (grades, emojis, items custom) dans `cache/` (moins de 1 Mo pour VikingCraft). Elles s'affichent
   dans le chat, la liste des joueurs, la recherche et l'inventaire. Les items en 3D gardent l'icône vanilla.
-- **Bandeau** : barres de boss et barre d'action en haut, tableau de droite (scoreboard) au-dessus de l'inventaire.
+- **Bandeau** : barre d'action en haut, tableau de droite (scoreboard) au-dessus de l'inventaire. Les barres de boss sont masquées.
 - **Alertes** : bouton « Alertes » en haut. Un message qui contient ton pseudo ou un mot de `alertWords`
   (messages privés par défaut) est surligné, fait un bip, et envoie une notification si l'onglet est caché.
   Le son ne marche qu'après un premier clic dans la page (règle des navigateurs).

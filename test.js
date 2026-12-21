@@ -37,3 +37,14 @@ assert.strictEqual(render({ text: '\uE001 Admin' }, pack), '<i class="g"></i> Ad
 assert.strictEqual(render({ text: '\uE001', font: 'autre:police' }, pack), '\uE001')
 
 console.log('rendu du chat : OK')
+
+// Codes § hérités : appliqués, jamais affichés
+assert.strictEqual(render({ text: '§f§a§i§r§x§a§e§r§o' }), '') // marqueur de mod de minimap : invisible en jeu
+assert.strictEqual(render({ text: '§aVert §lgras§r fin' }), '<span style="color:#55FF55">Vert </span><span style="color:#55FF55;font-weight:bold">gras</span> fin')
+assert.strictEqual(render({ text: '§x§f§f§0§0§0§0rouge' }), '<span style="color:#ff0000">rouge</span>')
+
+// Chaînes NBT de Java (UTF-8 modifié) : un emoji hors plan de base n'est pas cassé
+const javaUtf8 = require('./mutf8')
+assert.strictEqual(javaUtf8(Buffer.from([0x41, 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]), 0, 7), 'A😀')
+
+console.log('codes § et chaînes Java : OK')

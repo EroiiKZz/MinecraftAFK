@@ -45,7 +45,7 @@
   #tip .lore { color:#a8a8a8; }
   #tip { white-space:pre-wrap; } /* les fiches des serveurs sont faites de lignes séparées par \n */
   .hov { cursor:help; }
-  #players { max-height:320px; overflow-y:auto; font:13px/1.5 ui-monospace, Consolas, monospace; }
+  #players { font:13px/1.5 ui-monospace, Consolas, monospace; }
   #players .p { display:flex; align-items:center; gap:8px; padding:1px 0; }
   #players .ping { margin-left:auto; color:var(--muted); font-size:11px; }
   /* tête = visage du skin (8x8 en 8,8) + calque du chapeau (40,8), agrandis x2 */
@@ -58,12 +58,10 @@
   .slot i.icon { width:32px; height:32px; background:no-repeat top/100% auto; image-rendering:pixelated; }
   #hud { display:flex; flex-direction:column; align-items:center; gap:6px; padding:8px 16px; border-bottom:1px solid var(--line); font:13px ui-monospace, Consolas, monospace; }
   #hud:empty { display:none; }
-  .boss { display:flex; flex-direction:column; align-items:center; gap:3px; width:min(420px, 100%); }
-  .boss .bar { width:100%; height:5px; background:#333; border-radius:3px; overflow:hidden; }
-  .boss .bar i { display:block; height:100%; }
   #log div.alert { background:#3a3112; border-left:3px solid #e8c547; padding-left:6px; }
   #sbLines .line { display:flex; justify-content:space-between; gap:16px; font:13px/1.5 ui-monospace, Consolas, monospace; }
   #sbLines .v { color:#ff5555; }
+  #sbTitle { justify-content:center; }
   input, select { background:var(--bg); color:var(--text); border:1px solid #3a3a44; border-radius:6px; padding:6px 8px; font:inherit; }
   #serverSel { max-width:260px; }
   dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:20px; width:min(540px, 94vw); }
@@ -287,18 +285,16 @@ function addLine (html, alert) {
   if (atBottom) log.scrollTop = log.scrollHeight
 }
 
-// Bandeau : barres de boss + barre d'action ; tableau de droite dans la colonne
-const BOSS = { pink: '#ec00b8', blue: '#00b7ec', red: '#ec3500', green: '#1dec00', yellow: '#e9ec00', purple: '#7b00ec', white: '#ececec' }
+// Bandeau : barre d'action ; tableau de droite dans la colonne (barres de boss masquées)
 function renderHud (h) {
-  $('hud').innerHTML = h.bossBars.map(b => `<div class="boss"><div>${b.html}</div><div class="bar"><i style="width:${Math.round(b.health * 100)}%;background:${BOSS[b.color] ?? BOSS.white}"></i></div></div>`).join('') +
-    (h.actionBar ? `<div>${h.actionBar}</div>` : '')
+  $('hud').innerHTML = h.actionBar ? `<div>${h.actionBar}</div>` : ''
   $('playersCard').hidden = !h.players.length
   $('playersTitle').textContent = `Joueurs (${h.players.length})`
   const steve = ICONS.replace('textures/', 'textures/entity/player/wide/steve.png')
   $('players').innerHTML = h.players.map(p => `<div class="p"><i class="head" style="--skin:url(${p.skin ?? steve})"></i><span>${p.html}</span><span class="ping">${p.ping ?? ''} ms</span></div>`).join('')
   $('sidebar').hidden = !h.sidebar
   if (h.sidebar) {
-    $('sbTitle').innerHTML = h.sidebar.title
+    $('sbTitle').innerHTML = `<span>${h.sidebar.title}</span>` // un seul bloc : le titre de la carte est en flex
     $('sbLines').innerHTML = h.sidebar.lines.map(l => `<div class="line"><span>${l.html}</span><span class="v">${l.value}</span></div>`).join('')
   }
 }

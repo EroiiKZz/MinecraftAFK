@@ -4,6 +4,7 @@ const path = require('path')
 const crypto = require('crypto')
 const net = require('net')
 const { spawn } = require('child_process')
+require('./mutf8') // avant mineflayer : emojis et icônes des textes NBT décodés comme en Java
 const mineflayer = require('mineflayer')
 const { WebSocketServer } = require('ws')
 // Réglages : config.json (les tiens, non suivi par git), sinon les valeurs par défaut de config.example.json
@@ -244,13 +245,12 @@ function pushInventory () { // regroupe les rafales de updateSlot
 // Bandeau : barre d'action (effacée après 10 s sans mise à jour), tableau de droite, barres de boss
 let actionBar = null, actionBarTimer = null
 function hudState () {
-  if (status !== 'connecté') return { type: 'hud', actionBar: null, sidebar: null, bossBars: [], players: [] }
+  if (status !== 'connecté') return { type: 'hud', actionBar: null, sidebar: null, players: [] }
   const sb = bot.scoreboard.sidebar
   return {
     type: 'hud',
     actionBar,
-    sidebar: sb ? { title: msgHTML(sb.title), lines: sb.items.map(i => ({ html: msgHTML(i.displayName), value: i.value })) } : null,
-    bossBars: bot.bossBars.map(b => ({ html: msgHTML(b.title), health: b.health, color: b.color })),
+    sidebar: sb ? { title: msgHTML(sb.title), lines: sb.items.map(i => ({ html: msgHTML(i.displayName), value: scoreHTML(sb.name, i.name, i.value) })) } : null,
     players: playersList()
   }
 }
@@ -269,6 +269,17 @@ function playersList () {
       sort: (team?.team ?? '') + '\u0000' + p.username.toLowerCase()
     }
   }).sort((a, b) => a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0).map(({ sort, ...p }) => p)
+}
+// Format des nombres du tableau (1.20.3+), que mineflayer ignore : vide (le plus courant), stylé ou remplacé par un texte
+const numberFormats = {} // objectif, ou objectif + ligne -> { format, styling }
+function scoreHTML (objective, item, value) {
+  const nf = numberFormats[objective + '\u0000' + item] ?? numberFormats[objective]
+  if (!nf || nf.format == null) return esc(value)
+  if (nf.format === 0) return ''
+  try {
+    const styling = require('prismarine-nbt').simplify(nf.styling)
+    return nf.format === 1 ? render({ text: String(value), ...styling }, pack) : render(styling, pack)
+  } catch { return esc(value) }
 }
 let pendingHud = null
 function pushHud () {
@@ -335,6 +346,9 @@ async function connect (id) {
     pushHud()
   }).catch(e => sys(`Pack de ressources ignoré : ${e.message}`))
   b._client.on('add_resource_pack', onPack) // 1.20.3+
+  for (const k in numberFormats) delete numberFormats[k]
+  b._client.on('scoreboard_objective', d => { if (d.action === 0 || d.action === 2) numberFormats[d.name] = { format: d.number_format, styling: d.styling } })
+  b._client.on('scoreboard_score', d => { numberFormats[d.scoreName + '\u0000' + d.itemName] = d.number_format == null ? undefined : { format: d.number_format, styling: d.styling } })
   b._client.on('resource_pack_send', onPack) // avant
   // La barre d'action arrive soit en message système (position game_info), soit en paquet dédié que mineflayer ignore
   b._client.on('action_bar', packet => setActionBar(textHTML(packet.text)))
@@ -344,7 +358,7 @@ async function connect (id) {
     log(msgHTML(msg), text, isAlert(text, sender))
   })
   for (const e of ['scoreboardCreated', 'scoreboardDeleted', 'scoreboardTitleChanged', 'scoreUpdated', 'scoreRemoved', 'scoreboardPosition',
-    'teamCreated', 'teamRemoved', 'teamUpdated', 'teamMemberAdded', 'teamMemberRemoved', 'bossBarCreated', 'bossBarUpdated', 'bossBarDeleted',
+    'teamCreated', 'teamRemoved', 'teamUpdated', 'teamMemberAdded', 'teamMemberRemoved',
     'playerJoined', 'playerUpdated', 'playerLeft']) b.on(e, pushHud)
   b.on('windowOpen', w => { w.on('updateSlot', pushInventory); pushInventory() })
   b.on('windowClose', pushInventory)
