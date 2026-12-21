@@ -9,7 +9,8 @@ const mineflayer = require('mineflayer')
 const { WebSocketServer } = require('ws')
 // Réglages : config.json (les tiens, non suivi par git), sinon les valeurs par défaut de config.example.json
 const config = require(fs.existsSync(path.join(__dirname, 'config.json')) ? './config.json' : './config.example.json')
-const { render, esc, itemTip } = require('./chathtml')
+const { render, esc, itemTip, senderName } = require('./chathtml')
+const { suggest } = require('./complete')
 const packs = require('./pack')
 
 // Liste des serveurs, modifiée depuis la page et enregistrée dans servers.json
@@ -110,7 +111,8 @@ function cleanServer (s) {
   return { id: String(s.id || crypto.randomUUID()), name: String(s.name ?? '').trim() || host, host, port, username, password: String(s.password ?? ''), version, parloir }
 }
 
-const page = fs.readFileSync(path.join(__dirname, 'index.html'))
+// Seuls ces fichiers sont servis (rien d'autre du dossier : ni config, ni logs)
+const PAGES = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'], '/icons.js': ['icons.js', 'text/javascript'], '/logo.svg': ['logo.svg', 'image/svg+xml'] }
 const server = http.createServer((req, res) => {
   const m = req.url.match(/^\/pack\/([^/]+)\/([^/?]+)$/) // icônes extraites du pack de ressources du serveur
   if (m) {
@@ -118,13 +120,16 @@ const server = http.createServer((req, res) => {
     res.writeHead(f ? 200 : 404, f ? { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=31536000, immutable' } : {})
     return f ? fs.createReadStream(f).pipe(res) : res.end()
   }
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-  res.end(page)
+  const page = PAGES[req.url.split('?')[0]]
+  if (!page) return res.writeHead(404).end()
+  res.writeHead(200, { 'Content-Type': page[1] + '; charset=utf-8', 'Cache-Control': 'no-cache' })
+  fs.createReadStream(path.join(__dirname, 'public', page[0])).pipe(res)
 })
 const wss = new WebSocketServer({ server })
 
 let bot = null
 let status = 'déconnecté'
+let since = null // début de la connexion en cours
 const history = [] // 200 dernières lignes, renvoyées à chaque nouvel onglet
 
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg))
@@ -148,10 +153,11 @@ function search (s, query) {
   const q = norm(query.trim())
   if (!q) return { total: 0, results: [] }
   const results = []
+  const heads = s.id === profile?.id ? skins() : {}
   for (const f of fs.readdirSync(LOGS).filter(f => /^\d{4}-\d\d-\d\d\.log$/.test(f))) {
     for (const line of fs.readFileSync(path.join(LOGS, f), 'utf8').split('\n')) {
       const m = line.match(/^\[(\d\d:\d\d:\d\d)\] \{(.+?)\} (.*)$/)
-      if (m && m[2] === s.name && norm(m[3]).includes(q)) results.push({ time: new Date(`${f.slice(0, 10)}T${m[1]}`).getTime(), source: 'site', html: esc(m[3]) })
+      if (m && m[2] === s.name && norm(m[3]).includes(q)) results.push({ time: new Date(`${f.slice(0, 10)}T${m[1]}`).getTime(), source: 'site', html: esc(m[3]), head: headOf(m[3], heads) })
     }
   }
   const id = parloirOf(s)
@@ -174,17 +180,26 @@ function search (s, query) {
       if (!e.raw || !norm(e.raw).includes(q)) continue
       let html
       try { html = render(e.body, pk) } catch { html = esc(e.raw) }
-      results.push({ time: e.time ?? 0, source: 'parloir', html: html + (e.count > 1 ? ` <i style="color:#aaa">x${e.count}</i>` : '') })
+      results.push({ time: e.time ?? 0, source: 'parloir', head: headOf(e.raw, heads), html: html + (e.count > 1 ? ` <i style="color:#aaa">x${e.count}</i>` : '') })
     }
   }
   results.sort((a, b) => b.time - a.time)
   return { total: results.length, results: results.slice(0, 300) }
 }
 
-function log (html, text, alert = false) {
-  history.push({ html, alert })
+// Tête affichée devant un message : son auteur, s'il est en ligne
+const skinOf = p => /^https?:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]+$/.test(p.skinData?.url ?? '') ? p.skinData.url : null // skin officiel envoyé par le serveur
+const skins = () => Object.fromEntries(Object.values(bot?.players ?? {}).map(p => [p.username, skinOf(p)]))
+function headOf (text, heads) {
+  const name = senderName(text, heads)
+  return name ? { name, skin: heads[name] } : null
+}
+
+function log (html, text, alert = false, head = null) {
+  const line = { html, alert, head, time: Date.now() }
+  history.push(line)
   if (history.length > 200) history.shift()
-  broadcast({ type: 'chat', html, alert })
+  broadcast({ type: 'chat', ...line })
   writeLog((alert ? '[!] ' : '') + text)
 }
 const sys = text => log(`<i style="color:#aaa">» ${esc(text)}</i>`, '» ' + text)
@@ -203,12 +218,22 @@ function isAlert (text, sender) {
   return [profile.username, ...(config.alertWords ?? [])].some(w => t.includes(w.toLowerCase()))
 }
 
-function setStatus (s) { status = s; broadcast({ type: 'status', status }) }
+function setStatus (s) {
+  status = s
+  since = s === 'connecté' ? Date.now() : null
+  broadcast({ type: 'status', status, since })
+}
 
 // Texte Minecraft (JSON, NBT ou chaîne) -> HTML coloré
 function textHTML (value) {
   if (value == null) return null
   try { return render(require('prismarine-chat')(bot.registry).fromNotch(value).json, pack) } catch { return esc(value) }
+}
+
+// Tête décorative (menus des serveurs) : l'adresse du skin est en base64 dans le profil
+function headSkin (profile) {
+  const value = JSON.stringify(profile ?? null).match(/"value":"([A-Za-z0-9+/=]{40,})"/)?.[1]
+  return Buffer.from(value ?? '', 'base64').toString().match(/https?:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]+/)?.[0]
 }
 
 // Bulle d'un item de l'inventaire ou d'un menu : même rendu que les items partagés dans le chat
@@ -235,6 +260,8 @@ function itemJSON (item) {
     name: item.name,
     count: item.count,
     icon: pack?.items[comp('item_model')] ?? null, // item custom du pack
+    color: comp('potion_contents')?.customColor ?? comp('dyed_color') ?? undefined, // potion ou cuir teint
+    skin: item.name === 'player_head' ? headSkin(comp('profile') ?? item.nbt) : undefined,
     tip: itemTip({ id: 'minecraft:' + item.name, count: 1, components }, pack)
   }
 }
@@ -281,7 +308,7 @@ function playersList () {
       html: custom || !team ? msgHTML(p.displayName ?? p.username)
         : render({ text: '', extra: [team.prefix?.json ?? '', { text: p.username, color: team.color ?? undefined }, team.suffix?.json ?? ''] }, pack),
       ping: p.ping,
-      skin: /^https?:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]+$/.test(p.skinData?.url ?? '') ? p.skinData.url : null, // tête : skin officiel envoyé par le serveur
+      skin: skinOf(p),
       sort: (team?.team ?? '') + '\u0000' + p.username.toLowerCase()
     }
   }).sort((a, b) => a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0).map(({ sort, ...p }) => p)
@@ -301,6 +328,44 @@ let pendingHud = null
 function pushHud () {
   clearTimeout(pendingHud)
   pendingHud = setTimeout(() => broadcast(hudState()), 100)
+}
+
+// Vie, faim, expérience
+const healthMsg = () => ({ type: 'health', health: bot.health, food: bot.food, level: bot.experience.level ?? 0, progress: bot.experience.progress ?? 0 })
+
+// Autocomplétion : mots fixes de l'arbre des commandes, puis réponse du serveur là où le jeu la demanderait, ou pseudos en ligne
+let commandTree = null
+let completeId = 0 // mineflayer utilise 0 pour ses propres demandes
+async function complete (text) {
+  const names = word => word ? Object.keys(bot.players).filter(n => n.toLowerCase().startsWith(word.toLowerCase())).sort((a, b) => a.localeCompare(b)) : []
+  const word = text.split(' ').at(-1)
+  if (!text.startsWith('/')) return { start: text.length - word.length, matches: names(word.replace(/^@/, '')) }
+  if (/^\/(login|l|register|reg|changepassword)\s/i.test(text)) return { start: 0, matches: [] } // un mot de passe ne part qu'avec Entrée
+  const s = suggest(commandTree, text)
+  if (s.ask) {
+    const reply = await askServer(text)
+    const found = (reply?.matches ?? []).map(m => m.match ?? m)
+    if (found.length) {
+      const start = reply.start ?? s.start
+      return { start, matches: start === s.start ? [...new Set([...s.matches, ...found])] : found }
+    }
+  }
+  return { start: s.start, matches: s.players || (s.ask && !s.matches.length) ? [...s.matches, ...names(word)] : s.matches }
+}
+function askServer (text) {
+  const client = bot._client
+  const transactionId = ++completeId
+  return new Promise(resolve => {
+    const done = packet => {
+      if (packet && packet.transactionId != null && packet.transactionId !== transactionId) return
+      clearTimeout(timer)
+      client.off('tab_complete', done)
+      resolve(packet)
+    }
+    const timer = setTimeout(done, 1500)
+    client.on('tab_complete', done)
+    client.write('tab_complete', { transactionId, text, assumeCommand: false, lookedAtBlock: undefined })
+  })
 }
 
 let connectSeq = 0 // une nouvelle connexion ou une déconnexion annule celle en cours de préparation
@@ -362,6 +427,15 @@ async function connect (id) {
     pushHud()
   }).catch(e => sys(`Pack de ressources ignoré : ${e.message}`))
   b._client.on('add_resource_pack', onPack) // 1.20.3+
+  commandTree = null
+  b._client.on('declare_commands', tree => { commandTree = tree })
+  let skyTime = -1e9 // heure du monde : envoyée toutes les 10 s, ou dès qu'elle saute
+  b.on('time', () => {
+    if (Math.abs(b.time.timeOfDay - skyTime) < 200) return
+    skyTime = b.time.timeOfDay
+    broadcast({ type: 'sky', time: skyTime })
+  })
+  b.on('experience', () => broadcast(healthMsg()))
   for (const k in numberFormats) delete numberFormats[k]
   b._client.on('scoreboard_objective', d => { if (d.action === 0 || d.action === 2) numberFormats[d.name] = { format: d.number_format, styling: d.styling } })
   b._client.on('scoreboard_score', d => { numberFormats[d.scoreName + '\u0000' + d.itemName] = d.number_format == null ? undefined : { format: d.number_format, styling: d.styling } })
@@ -371,7 +445,9 @@ async function connect (id) {
   b.on('message', (msg, position, sender) => {
     if (position === 'game_info') return setActionBar(msgHTML(msg))
     const text = msg.toString()
-    log(msgHTML(msg), text, isAlert(text, sender))
+    const heads = skins()
+    const author = sender && Object.values(b.players).find(p => p.uuid === sender)?.username
+    log(msgHTML(msg), text, isAlert(text, sender), author ? { name: author, skin: heads[author] } : headOf(text, heads))
   })
   for (const e of ['scoreboardCreated', 'scoreboardDeleted', 'scoreboardTitleChanged', 'scoreUpdated', 'scoreRemoved', 'scoreboardPosition',
     'teamCreated', 'teamRemoved', 'teamUpdated', 'teamMemberAdded', 'teamMemberRemoved',
@@ -382,7 +458,7 @@ async function connect (id) {
   // Dégâts continus : une série de coups espacés de moins de 5 s qui dure plus de damageDisconnectSeconds -> déconnexion
   let lastHealth = null, streakStart = 0, lastHit = 0
   b.on('health', () => {
-    broadcast({ type: 'health', health: b.health, food: b.food })
+    broadcast(healthMsg())
     const now = Date.now()
     if (lastHealth != null && b.health < lastHealth) {
       if (now - lastHit > 5000) streakStart = now
@@ -408,9 +484,10 @@ async function connect (id) {
 }
 
 wss.on('connection', ws => {
-  send(ws, { type: 'init', history, status })
+  send(ws, { type: 'init', history, status, since })
   send(ws, serversMsg())
-  if (bot?.health != null) send(ws, { type: 'health', health: bot.health, food: bot.food })
+  if (bot?.health != null) send(ws, healthMsg())
+  if (bot?.time?.timeOfDay != null) send(ws, { type: 'sky', time: bot.time.timeOfDay })
   send(ws, inventoryState())
   send(ws, hudState())
   ws.on('message', raw => {
@@ -441,6 +518,11 @@ wss.on('connection', ws => {
       if (store.last === m.id) store.last = null
       saveStore()
       return broadcast(serversMsg())
+    }
+    if (m.type === 'complete') {
+      if (!bot?.entity) return
+      const text = String(m.text ?? '')
+      return complete(text).then(r => send(ws, { type: 'completions', text, start: r.start, matches: r.matches.slice(0, 100) })).catch(() => {})
     }
     if (!bot?.entity) return sys('Pas connecté.')
     try {

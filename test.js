@@ -54,3 +54,28 @@ assert(render({ text: '[Elytra]', click_event: { action: 'run_command', command:
 assert(render({ text: 'x', clickEvent: { action: 'suggest_command', value: '/msg Bob ' } }).includes('data-act="suggest" data-val="/msg Bob "'))
 assert(!render({ text: 'x', click_event: { action: 'open_url', url: 'javascript:alert(1)' } }).includes('data-act'))
 console.log('clics : OK')
+
+// Auteur d'un message (tête affichée dans le chat)
+const { senderName } = require('./chathtml')
+const online = { Bob: null, Alice_1: null, constructor2: null }
+for (const [text, expected] of [
+  ['[126] ManChild  Bob⭐ ➤  Alice_1: salut', 'Bob'], ['<Alice_1> salut', 'Alice_1'], ['[Bob -> moi] coucou', 'Bob'], ['Bob: ok', 'Bob'],
+  ['» Bob est arrivé', null], ['Vote » Bob vient de voter', null], ['Bob a atteint le palier 52 !', null], ['constructor: x', null]
+]) assert.strictEqual(senderName(text, online), expected, text)
+console.log('auteurs : OK')
+
+// Autocomplétion : mots fixes, pseudos, demande au serveur, argument qui prend toute la ligne
+const { suggest } = require('./complete')
+const node = (type, name, children, extra) => ({ flags: { command_node_type: type }, children, extraNodeData: { name, ...extra } })
+const tree = {
+  rootIndex: 0,
+  nodes: [node(0, undefined, [1, 2, 4, 6]), node(1, 'warp', [3]), node(1, 'gamemode', [5]),
+    node(2, 'args', [], { parser: 'brigadier:string', properties: 'GREEDY_PHRASE', suggestionType: 'minecraft:ask_server' }),
+    node(1, 'WarpList', []), node(1, 'creative', [7]), { ...node(1, 'gm', []), redirectNode: 2 }, node(2, 'target', [], { parser: 'minecraft:entity' })]
+}
+assert.deepStrictEqual(suggest(tree, '/wa'), { start: 1, matches: ['WarpList', 'warp'], ask: false, players: false })
+assert.deepStrictEqual(suggest(tree, '/gm c'), { start: 4, matches: ['creative'], ask: false, players: false })
+assert.deepStrictEqual(suggest(tree, '/gamemode creative B'), { start: 19, matches: [], ask: false, players: true })
+assert.strictEqual(suggest(tree, '/warp a b c').ask, true)
+assert.deepStrictEqual(suggest(tree, '/inconnu x'), { start: 9, matches: [], ask: false, players: false })
+console.log('autocomplétion : OK')

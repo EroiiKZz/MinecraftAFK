@@ -25,7 +25,13 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
 ## Utiliser
 
 - **Chat** : tape un message ou une commande (`/warp afk`…), Entrée. Flèche haut = commandes précédentes.
-- **Lobby** : clique sur l'objet de la barre du bas (boussole…) pour l'utiliser, le menu s'ouvre au-dessus,
+  Chaque ligne a son heure, et la tête du joueur qui parle s'il est en ligne. Clique sur une tête pour lui écrire en `/msg`.
+- **Autocomplétion** : les commandes du serveur et les pseudos en ligne se proposent pendant que tu tapes.
+  Flèches pour choisir, Tab pour compléter, Échap pour fermer. Rien n'est demandé au serveur pendant un `/login`.
+- **Raccourcis** : `T` ou `/` pour écrire, Échap pour fermer un menu.
+- **Chiffres clés** : temps de connexion, vie, faim, niveau, heure du monde et nombre de joueurs, en haut de la page.
+- **Filtres du chat** : Tout, Joueurs, Mentions (les messages surlignés, voir Alertes) ou Serveur.
+- **Lobby** : clique sur l'objet de la barre du bas (boussole…) pour l'utiliser, le menu s'ouvre au-dessus de l'inventaire,
   clique sur le serveur voulu.
 - **Serveurs** : bouton « Serveurs » en haut pour ajouter, modifier ou supprimer un serveur
   (nom, adresse, port, pseudo, mot de passe `/login`, version). La liste est enregistrée dans `servers.json`.
@@ -37,11 +43,13 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
   Les items de l'inventaire et des menus ont la même bulle.
 - **Clics** : un clic sur un message fait comme en jeu : il lance la commande (ex. une mention d'item ouvre le menu
   du serveur qui le montre en entier), met le texte dans la saisie, ouvre le lien ou copie le texte.
-- **Joueurs** : la liste Tab (tête du skin, grade, ping) sous l'inventaire, triée comme en jeu.
+- **Joueurs** : la liste Tab (tête du skin, grade, ping) à droite, triée comme en jeu, avec un filtre. Clique sur un joueur pour lui écrire.
+- **Icônes des items** : `public/icons.js` lit les modèles vanilla sur [mcasset.cloud](https://mcasset.cloud) et les dessine comme
+  dans l'inventaire du jeu (blocs en 3D, têtes, coffres, cuir teint…). Un item inconnu affiche son nom.
 - **Icônes du serveur** : si le serveur envoie un pack de ressources, le site le télécharge comme le jeu et n'en garde
   que les icônes (grades, emojis, items custom) dans `cache/` (moins de 1 Mo pour VikingCraft). Elles s'affichent
   dans le chat, la liste des joueurs, la recherche et l'inventaire. Les items en 3D gardent l'icône vanilla.
-- **Bandeau** : barre d'action en haut, tableau de droite (scoreboard) au-dessus de l'inventaire. Les barres de boss sont masquées.
+- **Bandeau** : barre d'action au-dessus de la saisie, tableau du serveur (scoreboard) à droite. Les barres de boss sont masquées.
 - **Alertes** : bouton « Alertes » en haut. Un message qui contient ton pseudo ou un mot de `alertWords`
   (messages privés par défaut) est surligné, fait un bip, et envoie une notification si l'onglet est caché.
   Le son ne marche qu'après un premier clic dans la page (règle des navigateurs).

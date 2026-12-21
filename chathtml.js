@@ -141,4 +141,11 @@ function itemTip (it, pack) {
   return lines.map(l => `<div>${l}</div>`).join('')
 }
 
-module.exports = { render, esc, itemTip }
+// Auteur d'un message : le dernier pseudo en ligne avant le séparateur (« [126] ManChild  Bob⭐ ➤ salut », « <Bob> salut », « Bob: salut »)
+// heads : objet dont les clés sont les pseudos en ligne. Un message du serveur (« » Téléportation… ») n'a pas d'auteur.
+function senderName (text, heads) {
+  const before = String(text).match(/^([^\n]{1,80}?)[➤»›→:>]/)?.[1]
+  return before?.match(/[A-Za-z0-9_]+/g)?.findLast(w => Object.hasOwn(heads, w)) ?? null
+}
+
+module.exports = { render, esc, itemTip, senderName }

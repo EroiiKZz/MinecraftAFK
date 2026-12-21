@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AFK</title>
+<link rel="icon" href="/logo.svg">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@500&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header id="top">
+  <span id="brand"><img src="/logo.svg" alt="">Client AFK</span>
+  <button id="alerts" aria-pressed="false">Alertes</button>
+  <button id="manage">Serveurs</button>
+</header>
+<div id="head">
+  <div class="bar">
+    <div id="where">
+      <h1 id="serverName">Aucun serveur</h1>
+      <p id="status" role="status"></p>
+    </div>
+    <div id="controls">
+      <select id="serverSel" aria-label="Serveur"></select>
+      <button id="connectBtn" class="primary">Se connecter</button>
+    </div>
+  </div>
+  <dl id="stats" hidden>
+    <div><dt>Connecté depuis</dt><dd id="stSince"></dd></div>
+    <div><dt>Vie</dt><dd id="stHealth"></dd></div>
+    <div><dt>Faim</dt><dd id="stFood"></dd></div>
+    <div><dt>Niveau</dt><dd id="stLevel"></dd></div>
+    <div><dt>Heure du monde</dt><dd id="stClock"></dd></div>
+    <div><dt>Joueurs</dt><dd id="stPlayers"></dd></div>
+  </dl>
+</div>
+
+<main>
+  <section id="chat" class="card" aria-label="Chat">
+    <div id="chatBar" class="bar">
+      <h2>Chat</h2>
+      <div id="filters" role="group" aria-label="Filtrer le chat">
+        <button type="button" data-filter="all" aria-pressed="true">Tout</button>
+        <button type="button" data-filter="players" aria-pressed="false">Joueurs</button>
+        <button type="button" data-filter="mentions" aria-pressed="false">Mentions</button>
+        <button type="button" data-filter="server" aria-pressed="false">Serveur</button>
+      </div>
+      <form id="searchForm" role="search">
+        <input id="search" type="search" placeholder="Chercher un message" title="Cherche dans tout l’historique du serveur" aria-label="Chercher dans l’historique" autocomplete="off">
+        <button type="button" id="backToChat" hidden>Retour au chat</button>
+      </form>
+    </div>
+    <div id="log" class="mc" tabindex="0" aria-label="Messages"></div>
+    <div id="results" class="mc" tabindex="0" aria-label="Résultats" hidden></div>
+    <button id="newer" class="primary" type="button" hidden></button>
+    <div id="actionBar" class="mc" hidden></div>
+    <form id="send">
+      <ul id="completions" role="listbox" aria-label="Suggestions" hidden></ul>
+      <input id="input" autocomplete="off" maxlength="256" placeholder="Message ou /commande" aria-label="Message ou commande" role="combobox" aria-expanded="false" aria-controls="completions" aria-autocomplete="list">
+      <button class="primary">Envoyer</button>
+    </form>
+  </section>
+
+  <section id="bagCol" aria-label="Inventaire">
+    <div id="windowCard" class="card gui" hidden>
+      <div class="bar"><h2 id="windowTitle"></h2><button id="close" title="Fermer le menu (Échap)">Fermer</button></div>
+      <div class="grid" id="windowGrid"></div>
+    </div>
+    <div class="card gui">
+      <div class="bar"><h2>Inventaire</h2></div>
+      <div class="grid" id="bag"></div>
+      <div class="grid hotbar" id="hotbar"></div>
+    </div>
+    <p class="hint" id="invHint"></p>
+  </section>
+
+  <section id="world" aria-label="Serveur">
+    <div id="sidebar" class="card mc" hidden>
+      <div id="sbTitle"></div>
+      <div id="sbLines"></div>
+    </div>
+    <div id="playersCard" class="card" hidden>
+      <div class="bar"><h2>Joueurs</h2><span id="playersCount" class="count"></span></div>
+      <input id="playerFilter" type="search" placeholder="Filtrer" aria-label="Filtrer les joueurs">
+      <div id="players" class="mc"></div>
+    </div>
+    <p id="worldEmpty" class="empty">Les joueurs en ligne et le tableau du serveur s’affichent ici une fois connecté.</p>
+  </section>
+</main>
+
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <div class="bar"><h2 id="dlgTitle">Serveurs</h2><button type="button" id="closeDlg">Fermer</button></div>
+  <div id="srvList"></div>
+  <form id="srvForm">
+    <div class="bar"><h3 id="formTitle">Ajouter un serveur</h3><button type="button" id="newSrv" hidden>Ajouter un autre serveur</button></div>
+    <label class="wide">Nom <input name="name" placeholder="Facultatif"></label>
+    <label>Adresse <input name="host" required placeholder="play.exemple.fr"></label>
+    <label>Port <input name="port" type="number" min="1" max="65535" value="25565" required></label>
+    <label>Pseudo <input name="username" required pattern="[A-Za-z0-9_]{1,16}" maxlength="16" title="1 à 16 lettres, chiffres ou _"></label>
+    <label>Mot de passe <input name="password" type="password" placeholder="Pour le /login automatique" autocomplete="off"></label>
+    <label>Version <select name="version"></select></label>
+    <label>Historique Parloir <select name="parloir"></select></label>
+    <button type="submit" class="primary wide">Enregistrer</button>
+  </form>
+</dialog>
+
+<div id="tip" class="mc"></div>
+<div id="toast" role="alert" hidden></div>
+<script src="/icons.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
