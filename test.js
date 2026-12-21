@@ -79,3 +79,54 @@ assert.deepStrictEqual(suggest(tree, '/gamemode creative B'), { start: 19, match
 assert.strictEqual(suggest(tree, '/warp a b c').ask, true)
 assert.deepStrictEqual(suggest(tree, '/inconnu x'), { start: 9, matches: [], ask: false, players: false })
 console.log('autocomplétion : OK')
+
+// Reconnexion : quand s'arrêter, et à quel rythme
+const { finalKick, retryDelay, findItem, autopilot } = require('./auto')
+for (const [text, expected] of [
+  ['Vous êtes banni(e) : triche', true], ['You are banned from this server', true], ['Expulsé pour inactivité', true], ['Mot de passe incorrect', true],
+  ['You logged in from another location', true], ['Le serveur redémarre', false], ['Server closed', false], ['Vous êtes déjà connecté(e) à ce proxy !', false], ['Bannière mise à jour', false]
+]) assert.strictEqual(finalKick(text), expected, text)
+assert.deepStrictEqual([retryDelay(0, 0), retryDelay(1, 1), retryDelay(50, 1000), retryDelay(50, 3600001)], [15000, 30000, 60000, null])
+const named = n => ({ name: 'emerald', customName: n })
+assert.strictEqual(findItem([null, { name: 'glass' }, named('Déconnexion'), named('§aCONNEXION À VIKINGCRAFT')], 'connexion', String), 3)
+assert.strictEqual(findItem([named('Connexion')], ' ', String), -1)
+
+// Lobby : /login seulement sur demande et 2 fois au plus, clic seulement si on n'est pas venu exprès
+const { mock } = require('node:test')
+const EventEmitter = require('events')
+mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1e12 })
+const chats = [], clicks = []
+let refused = 0
+const fake = Object.assign(new EventEmitter(), {
+  _client: new EventEmitter(), currentWindow: null, inventory: { slots: [] }, chat: t => chats.push(t), clickWindow: async s => { clicks.push(s) }
+})
+const auto = autopilot(fake, { server: () => ({ password: 'secret', menuItem: 'Connexion' }), alive: () => true, plain: String, say: t => assert(!t.includes('secret')), onRefused: () => refused++ })
+const menu = () => { fake.currentWindow = { inventoryStart: 2, slots: [null, named('Connexion')] }; fake.emit('windowOpen'); mock.timers.tick(500) }
+fake._client.emit('login')
+mock.timers.tick(2000)
+assert.strictEqual(chats.length, 0) // session encore valide : rien n'est envoyé
+auto.prompt('» /login VotreMotDePasse'); auto.prompt('» /login VotreMotDePasse')
+mock.timers.tick(1000)
+assert.deepStrictEqual(chats, ['/login secret'])
+for (let i = 0; i < 5; i++) { mock.timers.tick(9000); auto.prompt('» /login VotreMotDePasse') }
+assert.deepStrictEqual([chats.length, refused], [2, 1])
+menu()
+assert.deepStrictEqual(clicks, [1])
+fake._client.emit('login') // arrivé en jeu après le clic : on ne touche plus à rien
+menu()
+assert.strictEqual(clicks.length, 1)
+mock.timers.tick(60000)
+fake._client.emit('login') // renvoyé au lobby par un redémarrage
+menu()
+mock.timers.tick(60000) // jeu encore fermé : nouveaux essais
+assert(clicks.length > 2)
+fake._client.emit('login')
+mock.timers.tick(60000)
+const before = clicks.length
+auto.moved() // /hub tapé à la main
+fake._client.emit('login')
+menu()
+assert.strictEqual(clicks.length, before)
+fake.emit('end')
+mock.timers.reset()
+console.log('reconnexion et lobby : OK')

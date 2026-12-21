@@ -35,7 +35,17 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
   clique sur le serveur voulu.
 - **Serveurs** : bouton « Serveurs » en haut pour ajouter, modifier ou supprimer un serveur
   (nom, adresse, port, pseudo, mot de passe `/login`, version). La liste est enregistrée dans `servers.json`.
-  Choisis le serveur dans la liste déroulante puis « Connecter » / « Déconnecter ». Le `/login` est tapé tout seul.
+  Choisis le serveur dans la liste déroulante puis « Se connecter » / « Se déconnecter ».
+- **`/login` automatique** : si un mot de passe est enregistré, il est envoyé seulement quand le serveur écrit `/login`
+  dans le chat ou en titre. S'il le redemande après 2 essais, le site s'arrête là et te prévient.
+- **Menu du lobby** : le site clique tout seul sur l'objet dont le nom contient le texte réglé pour le serveur
+  (« Connexion » par défaut, vide pour désactiver). Si le menu ne s'ouvre pas seul, il utilise la boussole du lobby.
+  Il recommence toutes les 30 s tant que le jeu est fermé. Si tu tapes `/hub` toi-même, il te laisse au lobby.
+- **Reconnexion automatique** : après une coupure ou un redémarrage, nouvel essai après 15 s, 30 s, puis toutes les minutes
+  pendant une heure. Pas de reconnexion si tu te déconnectes toi-même, après la sécurité dégâts, un ban,
+  une expulsion pour inactivité ou une connexion depuis un autre endroit. Une case par serveur la désactive.
+- **Mot de passe** : il reste dans `servers.json` sur ton PC, en clair, et ce fichier n'est jamais envoyé sur git : ne le partage pas.
+  La page ne le reçoit jamais, et il est masqué dans le chat et les logs.
 - **Sécurité dégâts** : si le bot prend des coups sans pause de plus de 5 s pendant `damageDisconnectSeconds` secondes
   (30 par défaut, 0 pour désactiver), il se déconnecte tout seul. Le chat indique pourquoi.
 - **Bulles** : passe la souris sur un pseudo, un grade ou un item partagé dans le chat pour voir ce que le jeu

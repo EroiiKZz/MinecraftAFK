@@ -98,9 +98,12 @@
     <label>Adresse <input name="host" required placeholder="play.exemple.fr"></label>
     <label>Port <input name="port" type="number" min="1" max="65535" value="25565" required></label>
     <label>Pseudo <input name="username" required pattern="[A-Za-z0-9_]{1,16}" maxlength="16" title="1 à 16 lettres, chiffres ou _"></label>
-    <label>Mot de passe <input name="password" type="password" placeholder="Pour le /login automatique" autocomplete="off"></label>
+    <label>Mot de passe <input name="password" type="password" autocomplete="new-password"></label>
     <label>Version <select name="version"></select></label>
     <label>Historique Parloir <select name="parloir"></select></label>
+    <label class="wide">Objet à cliquer dans le menu du lobby <input name="menuItem" placeholder="Vide : aucun clic automatique"></label>
+    <label class="wide check"><input name="reconnect" type="checkbox"> Se reconnecter automatiquement après une coupure ou un redémarrage</label>
+    <label class="wide check" id="forget" hidden><input name="forgetPassword" type="checkbox"> Oublier le mot de passe enregistré</label>
     <button type="submit" class="primary wide">Enregistrer</button>
   </form>
 </dialog>

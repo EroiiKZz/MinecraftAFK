@@ -1,6 +1,6 @@
 node_modules/
 logs/
-servers.json
+servers.json*
 config.json
 viaproxy/
 cache/

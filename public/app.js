@@ -95,7 +95,7 @@ function renderServers (last) {
   updateConnection()
 }
 function serverRow (s) {
-  const details = [`${s.username} sur ${s.host}${s.port === 25565 ? '' : ':' + s.port}`, s.version ? `version ${s.version}` : 'version détectée', s.password && '/login automatique', s.parloirResolved && `Parloir ${s.parloirResolved}`].filter(Boolean).join(', ')
+  const details = [`${s.username} sur ${s.host}${s.port === 25565 ? '' : ':' + s.port}`, s.version ? `version ${s.version}` : 'version détectée', s.hasPassword && '/login automatique', s.reconnect && 'reconnexion automatique', s.parloirResolved && `Parloir ${s.parloirResolved}`].filter(Boolean).join(', ')
   const btn = (textContent, onclick, className = '') => el('button', { type: 'button', textContent, onclick, className })
   return el('div', { className: 'srv' }, el('div', {}, el('b', { textContent: s.name }), el('small', { textContent: details })),
     btn('Se connecter', () => { send({ type: 'connect', id: s.id }); $('serverSel').value = s.id; $('dlg').close() }),
@@ -107,7 +107,13 @@ function fillForm (s) {
   $('formTitle').textContent = s ? `Modifier « ${s.name} »` : 'Ajouter un serveur'
   $('newSrv').hidden = !s
   const f = $('srvForm').elements
-  for (const k of ['name', 'host', 'username', 'password', 'parloir']) f[k].value = s?.[k] ?? ''
+  for (const k of ['name', 'host', 'username', 'parloir']) f[k].value = s?.[k] ?? ''
+  f.password.value = ''
+  f.password.placeholder = s?.hasPassword ? 'Enregistré, vide pour le garder' : 'Pour le /login automatique'
+  f.menuItem.value = s ? s.menuItem : 'Connexion'
+  f.reconnect.checked = s ? s.reconnect : true
+  f.forgetPassword.checked = false
+  $('forget').hidden = !s?.hasPassword
   f.port.value = s?.port ?? 25565
   f.version.value = s ? s.version : (f.version.options[0]?.value ?? '')
 }
@@ -267,7 +273,7 @@ $('send').onsubmit = e => {
   hideCompletions()
   if (!input.value.trim()) return
   send({ type: 'chat', text: input.value })
-  sent.push(input.value)
+  if (!/^\/(login|l|register|reg|changepassword)\s/i.test(input.value.trim())) sent.push(input.value) // un mot de passe ne revient pas avec la flèche haut
   sentPos = sent.length
   input.value = ''
   input.focus()

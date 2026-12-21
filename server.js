@@ -12,10 +12,12 @@ const config = require(fs.existsSync(path.join(__dirname, 'config.json')) ? './c
 const { render, esc, itemTip, senderName } = require('./chathtml')
 const { suggest } = require('./complete')
 const packs = require('./pack')
+const { norm, finalKick, retryDelay, autopilot } = require('./auto')
 
 // Liste des serveurs, modifiée depuis la page et enregistrée dans servers.json
 const SERVERS = path.join(__dirname, 'servers.json')
 const store = fs.existsSync(SERVERS) ? JSON.parse(fs.readFileSync(SERVERS, 'utf8')) : { servers: [], last: null }
+for (const s of store.servers) { s.reconnect ??= true; s.menuItem ??= 'Connexion' } // serveurs enregistrés avant ces options
 function saveStore () {
   fs.writeFileSync(SERVERS + '.tmp', JSON.stringify(store, null, 2))
   fs.renameSync(SERVERS + '.tmp', SERVERS) // un arrêt en pleine écriture ne corrompt pas la liste
@@ -88,7 +90,7 @@ function parloirOf (s) {
 
 const serversMsg = () => ({
   type: 'servers',
-  servers: store.servers.map(s => ({ ...s, parloirResolved: parloirOf(s) })),
+  servers: store.servers.map(({ password, ...s }) => ({ ...s, hasPassword: !!password, parloirResolved: parloirOf(s) })) /* le mot de passe ne sort jamais d'ici, même vers la page */,
   current: profile?.id ?? null,
   last: store.last,
   versions: allVersions,
@@ -108,7 +110,10 @@ function cleanServer (s) {
   if (version && !allVersions.includes(version)) throw new Error(`Version ${version} non gérée.`)
   const parloir = String(s.parloir ?? '')
   if (parloir && parloir !== '-' && !/^[A-Za-z0-9_-]+$/.test(parloir)) throw new Error('Profil Parloir invalide.')
-  return { id: String(s.id || crypto.randomUUID()), name: String(s.name ?? '').trim() || host, host, port, username, password: String(s.password ?? ''), version, parloir }
+  // la page ne connaît pas le mot de passe enregistré : champ vide = inchangé
+  const password = s.forgetPassword ? '' : String(s.password || (store.servers.find(x => x.id === s.id)?.password ?? ''))
+  if (/\s/.test(password)) throw new Error('Le mot de passe ne peut pas contenir d’espace.')
+  return { id: String(s.id || crypto.randomUUID()), name: String(s.name ?? '').trim() || host, host, port, username, password, version, parloir, reconnect: !!s.reconnect, menuItem: String(s.menuItem ?? '').trim() }
 }
 
 // Seuls ces fichiers sont servis (rien d'autre du dossier : ni config, ni logs)
@@ -125,7 +130,14 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': page[1] + '; charset=utf-8', 'Cache-Control': 'no-cache' })
   fs.createReadStream(path.join(__dirname, 'public', page[0])).pipe(res)
 })
-const wss = new WebSocketServer({ server })
+// Seule notre page peut se brancher : sans ça, n'importe quel site ouvert dans le navigateur piloterait le compte et lirait le chat
+function fromOurPage ({ origin, req }) {
+  try {
+    const page = new URL(origin)
+    return page.host === req.headers.host && (page.hostname === 'localhost' || net.isIP(page.hostname.replace(/^\[|\]$/g, '')) > 0)
+  } catch { return false }
+}
+const wss = new WebSocketServer({ server, verifyClient: fromOurPage })
 
 let bot = null
 let status = 'déconnecté'
@@ -138,17 +150,21 @@ const broadcast = msg => wss.clients.forEach(ws => send(ws, msg))
 // Logs texte : un fichier par jour dans logs/, horodaté à l'heure locale
 const LOGS = path.join(__dirname, 'logs')
 fs.mkdirSync(LOGS, { recursive: true })
+// Mots de passe à masquer partout : ceux des serveurs, et ceux tapés à la main dans le chat (un serveur peut les renvoyer)
+const typed = new Set()
+function mask (text) {
+  // moins de 4 caractères : non masqué, ça masquerait du texte normal
+  for (const s of [...store.servers.map(s => s.password), ...typed]) if (s?.length >= 4) text = text.replaceAll(s, '****').replaceAll(esc(s), '****')
+  return text
+}
 function writeLog (text) {
   const now = new Date().toLocaleString('sv-SE') // « 2026-12-21 11:13:58 »
-  // un serveur peut renvoyer la commande /login ; mots de passe de moins de 4 caractères non masqués (ils masqueraient du texte normal)
-  for (const s of store.servers) if (s.password?.length >= 4) text = text.replaceAll(s.password, '****')
   // {Nom du serveur} : la recherche retrouve les lignes de chaque serveur
-  fs.appendFileSync(path.join(LOGS, now.slice(0, 10) + '.log'), `[${now.slice(11)}] ${profile ? `{${profile.name}} ` : ''}${text}\n`)
+  fs.appendFileSync(path.join(LOGS, now.slice(0, 10) + '.log'), `[${now.slice(11)}] ${profile ? `{${profile.name}} ` : ''}${mask(text)}\n`)
 }
 
 // Recherche dans l'historique d'un serveur : logs du site + historique Parloir. Sans accents ni majuscules.
 // shortcut: relit les fichiers à chaque recherche (~0,5 s pour 30 Mo) ; mettre en cache si l'historique grossit beaucoup
-const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 function search (s, query) {
   const q = norm(query.trim())
   if (!q) return { total: 0, results: [] }
@@ -184,7 +200,7 @@ function search (s, query) {
     }
   }
   results.sort((a, b) => b.time - a.time)
-  return { total: results.length, results: results.slice(0, 300) }
+  return { total: results.length, results: results.slice(0, 300).map(r => ({ ...r, html: mask(r.html) })) }
 }
 
 // Tête affichée devant un message : son auteur, s'il est en ligne
@@ -196,7 +212,7 @@ function headOf (text, heads) {
 }
 
 function log (html, text, alert = false, head = null) {
-  const line = { html, alert, head, time: Date.now() }
+  const line = { html: mask(html), alert, head, time: Date.now() }
   history.push(line)
   if (history.length > 200) history.shift()
   broadcast({ type: 'chat', ...line })
@@ -369,16 +385,38 @@ function askServer (text) {
 }
 
 let connectSeq = 0 // une nouvelle connexion ou une déconnexion annule celle en cours de préparation
+// Reconnexion automatique : sauf après une déconnexion voulue (bouton, sécurité dégâts) ou une expulsion définitive
+let pilot = null
+let stay = false // rester déconnecté
+let lastClick = 0 // dernier clic fait dans la page : l'objet « Quitter » du lobby expulse aussi
+let tries = 0, failingSince = 0, retryTimer = null
+function retry (p) {
+  if (stay || !p.reconnect) return false
+  failingSince ||= Date.now()
+  const delay = retryDelay(tries++, Date.now() - failingSince)
+  if (delay == null) { sys('Toujours impossible après une heure : reconnexion automatique arrêtée'); return false }
+  retryTimer = setTimeout(() => connect(p.id, true), delay)
+  setStatus(`nouvel essai à ${new Date(Date.now() + delay).toLocaleTimeString('fr-FR')}…`)
+  return true
+}
 function disconnect () {
   connectSeq++
+  stay = true
+  clearTimeout(retryTimer)
   if (bot) return bot.quit() // ViaProxy est arrêté au « end » du bot, une fois la déconnexion propre faite
   setStatus('déconnecté')
   stopProxy()
 }
 
-async function connect (id) {
+async function connect (id, again = false) {
   const p = store.servers.find(s => s.id === id)
-  if (!p) return sys('Choisis un serveur dans la liste.')
+  if (!p) {
+    if (again) setStatus('déconnecté') // serveur supprimé pendant l'attente
+    return sys('Choisis un serveur dans la liste.')
+  }
+  clearTimeout(retryTimer)
+  stay = false
+  if (!again) tries = failingSince = 0
   const seq = ++connectSeq
   if (bot) { const old = bot; bot = null; old.end() } // bot = null avant : son « end » ne doit pas toucher la nouvelle connexion
   stopProxy()
@@ -395,18 +433,29 @@ async function connect (id) {
     try { await startProxy(p) } catch (e) {
       if (seq !== connectSeq) return
       stopProxy()
-      setStatus('déconnecté')
-      return sys(e.message)
+      sys(e.message)
+      if (!again || !retry(p)) setStatus('déconnecté')
+      return
     }
     if (seq !== connectSeq) return
     target = { host: '127.0.0.1', port: PROXY_PORT, version: NATIVE }
   }
   const b = bot = mineflayer.createBot({ ...target, username: p.username, auth: 'offline' })
+  let connectedAt = 0
+  const stuck = setTimeout(() => { sys('Le serveur ne répond pas'); b.end('timeout') }, 60000)
+  const auto = pilot = autopilot(b, {
+    server: () => profile,
+    alive: () => bot === b,
+    plain: v => { try { return require('prismarine-chat')(b.registry).fromNotch(v).toString() } catch { return String(v) } },
+    say: sys,
+    onRefused: () => { stay = true; sys('Le serveur redemande le mot de passe : vérifie-le dans « Serveurs ». Reconnexion automatique arrêtée') }
+  })
+  b.on('title', text => auto.prompt(typeof text === 'string' ? text : JSON.stringify(text) ?? ''))
 
   b.once('spawn', () => {
+    clearTimeout(stuck)
     setStatus('connecté')
-    spawnedAt = Date.now()
-    if (p.password) setTimeout(() => b.chat(`/login ${p.password}`), 1500)
+    spawnedAt = connectedAt = Date.now()
     b.inventory.on('updateSlot', pushInventory)
     pushInventory()
     pushHud()
@@ -447,7 +496,9 @@ async function connect (id) {
     const text = msg.toString()
     const heads = skins()
     const author = sender && Object.values(b.players).find(p => p.uuid === sender)?.username
-    log(msgHTML(msg), text, isAlert(text, sender), author ? { name: author, skin: heads[author] } : headOf(text, heads))
+    const head = author ? { name: author, skin: heads[author] } : headOf(text, heads)
+    log(msgHTML(msg), text, isAlert(text, sender), head)
+    if (!head) auto.prompt(text) // jamais sur le message d'un joueur
   })
   for (const e of ['scoreboardCreated', 'scoreboardDeleted', 'scoreboardTitleChanged', 'scoreUpdated', 'scoreRemoved', 'scoreboardPosition',
     'teamCreated', 'teamRemoved', 'teamUpdated', 'teamMemberAdded', 'teamMemberRemoved',
@@ -466,18 +517,26 @@ async function connect (id) {
       const limit = (config.damageDisconnectSeconds ?? 30) * 1000
       if (limit > 0 && now - streakStart >= limit) {
         sys(`Dégâts continus depuis ${Math.round((now - streakStart) / 1000)} s (vie ${Math.round(b.health)}/20) : déconnexion de sécurité`)
+        stay = true
         b.quit()
       }
     }
     lastHealth = b.health
   })
-  b.on('kicked', reason => sys(`Expulsé : ${textHTML(reason)?.replace(/<[^>]+>/g, '') ?? reason}`))
+  b.on('kicked', reason => {
+    const text = textHTML(reason)?.replace(/<[^>]+>/g, '') ?? String(reason)
+    sys(`Expulsé : ${text}`)
+    if ((finalKick(text) || Date.now() - lastClick < 5000) && !stay && p.reconnect) { stay = true; sys('Pas de reconnexion automatique après cette expulsion') }
+  })
   b.on('error', err => sys(`Erreur : ${err.message}`))
   b.on('end', reason => {
+    clearTimeout(stuck)
     if (bot !== b) return // ancien bot remplacé par une nouvelle connexion
+    bot = null
     stopProxy()
-    setStatus('déconnecté')
     sys(`Déconnecté (${reason})`)
+    if (connectedAt && Date.now() - connectedAt > 120000) tries = failingSince = 0 // la connexion tenait : nouvelle panne
+    if (!retry(profile)) setStatus('déconnecté')
     pushInventory()
     pushHud()
   })
@@ -507,6 +566,7 @@ wss.on('connection', ws => {
         const s = cleanServer(m.server ?? {})
         const i = store.servers.findIndex(x => x.id === s.id)
         if (i >= 0) store.servers[i] = s; else store.servers.push(s)
+        if (profile?.id === s.id) profile = s // mot de passe et options pris en compte sans se reconnecter
         saveStore()
         broadcast(serversMsg())
         send(ws, { type: 'saved', id: s.id })
@@ -529,13 +589,17 @@ wss.on('connection', ws => {
       if (m.type === 'chat' && m.text.trim()) {
         const text = m.text.trim()
         lastSent = { text, at: Date.now() }
+        if (/^\/(login|l|register|reg|changepassword)\s/i.test(text)) text.split(/\s+/).slice(1).forEach(s => typed.add(s))
+        if (/^\/(hub|lobby|serveur|server)\b/i.test(text)) pilot.moved()
         writeLog('[envoyé] ' + text.replace(/^(\/(?:login|l|register|reg|changepassword)\s).*/i, '$1****')) // pas de mot de passe dans les logs
         bot.chat(text)
       }
+      if (m.type === 'click' || m.type === 'use') lastClick = Date.now()
       if (m.type === 'click') {
         // index 0-35 de l'inventaire joueur = slot 9+ sans fenêtre, inventoryStart+ avec fenêtre ouverte
         const w = bot.currentWindow
         const slot = m.area === 'window' ? m.index : (w ? w.inventoryStart : 9) + m.index
+        if (m.area === 'window') pilot.moved()
         bot.clickWindow(slot, m.button ? 1 : 0, 0).catch(e => sys(`Clic refusé : ${e.message}`))
       }
       // Barre rapide : sélectionner puis clic droit (boussole du lobby, etc.)
