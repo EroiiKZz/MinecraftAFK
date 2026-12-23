@@ -719,7 +719,13 @@ wss.on('connection', ws => {
   })
 })
 
-server.on('error', e => { console.error(`Page impossible à ouvrir sur ${config.webHost}:${config.webPort} : ${e.message}`); process.exit(1) })
+// sur wss et non sur server : ws y renvoie les erreurs du serveur web, et plante si personne ne les écoute
+wss.on('error', e => {
+  console.error(e.code === 'EADDRINUSE'
+    ? `Le port ${config.webPort} est déjà pris : le client tourne sans doute déjà (sur Ubuntu : systemctl status minecraftafk).`
+    : `Page impossible à ouvrir sur ${config.webHost}:${config.webPort} : ${e.message}`)
+  process.exit(1)
+})
 server.listen(config.webPort, config.webHost, () => {
   console.log(`Interface : http://${config.webHost === '0.0.0.0' ? 'localhost' : config.webHost}:${config.webPort}`)
   if (store.last) connect(store.last) // reprend le dernier serveur utilisé au lancement
