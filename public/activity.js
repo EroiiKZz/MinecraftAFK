@@ -52,8 +52,32 @@ function renderActivity (s) {
   $('events').replaceChildren(...(s.events.length ? s.events.map(e =>
     el('div', { className: 'ev ' + e.k }, el('time', { textContent: WHEN.format(e.t), title: FULL.format(e.t) }), el('b', { textContent: e.k === 'cut' ? 'Coupure' : 'Mention' }), el('span', { textContent: e.text })))
     : [el('p', { className: 'empty', textContent: 'Ni coupure ni mention.' })]))
+  renderMobs(s.mobs)
   $('gains').replaceChildren(...(s.items.length ? s.items.map(gainEl)
     : [el('p', { className: 'empty', textContent: s.tracked ? 'Ton inventaire n’a pas changé.' : 'Aucun changement relevé en jeu sur cette période.' })]))
+}
+// Mobs sortis des spawners : une ligne par type, l'œuf comme icône
+const MOBS = {
+  zombie: 'Zombie', skeleton: 'Squelette', spider: 'Araignée', cave_spider: 'Araignée venimeuse', creeper: 'Creeper', blaze: 'Blaze',
+  enderman: 'Enderman', silverfish: 'Poisson d’argent', magma_cube: 'Cube de magma', slime: 'Slime', witch: 'Sorcière', husk: 'Zombie momifié',
+  stray: 'Vagabond', drowned: 'Noyé', wither_skeleton: 'Wither squelette', zombified_piglin: 'Piglin zombifié', piglin: 'Piglin',
+  zombie_villager: 'Zombie-villageois', iron_golem: 'Golem de fer', guardian: 'Gardien', pig: 'Cochon', cow: 'Vache', chicken: 'Poulet',
+  sheep: 'Mouton', rabbit: 'Lapin', villager: 'Villageois', squid: 'Poulpe', mooshroom: 'Champimeuh', wolf: 'Loup', horse: 'Cheval'
+}
+const NUM = new Intl.NumberFormat('fr-FR')
+function mobRow (label, m, icon) {
+  return el('tr', {}, el('th', { scope: 'row' }, ...(icon ? [icon] : []), label), el('td', { textContent: NUM.format(m.spawned) }), el('td', { textContent: NUM.format(m.dead) }))
+}
+function renderMobs (list) {
+  $('mobs').hidden = !list.length
+  $('mobsEmpty').hidden = list.length > 0
+  $('mobRows').replaceChildren(...list.map(m => {
+    const icon = el('img', { alt: '' })
+    itemIcon({ name: m.name + '_spawn_egg' }).then(src => { if (src) icon.src = src; else icon.style.visibility = 'hidden' })
+    return mobRow(MOBS[m.name] ?? m.name.replace(/_/g, ' '), m, icon)
+  }))
+  const total = list.reduce((t, m) => ({ spawned: t.spawned + m.spawned, dead: t.dead + m.dead }), { spawned: 0, dead: 0 })
+  $('mobTotal').replaceChildren(...(list.length > 1 ? [mobRow('Total', total)] : []))
 }
 function gainEl (it) {
   let icon
@@ -69,11 +93,13 @@ function gainEl (it) {
 function showWelcome (s) {
   if (s.empty) return
   const gained = s.items.filter(i => i.count > 0).reduce((n, i) => n + i.count, 0)
+  const spawned = s.mobs.reduce((n, m) => n + m.spawned, 0)
   $('welcomeText').textContent = `(${duration(s.to - s.from)}) : ` + [
     `${duration((s.time.jeu ?? 0) + (s.time.lobby ?? 0))} connecté`,
     s.cuts ? plural(s.cuts, 'coupure') : 'aucune coupure',
     s.mentions && plural(s.mentions, 'mention'),
-    gained && `${plural(gained, 'item')} en plus`
+    gained && `${plural(gained, 'item')} en plus`,
+    spawned && `${NUM.format(spawned)} mob${spawned > 1 ? 's' : ''} de spawner`
   ].filter(Boolean).join(', ') + '.'
   $('welcome').hidden = false
   setRange('absence')

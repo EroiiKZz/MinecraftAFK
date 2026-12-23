@@ -164,3 +164,35 @@ const { scan, RADIUS, DOWN } = require('./scene')
   assert.strictEqual(s.origin[0], -RADIUS)
 }
 console.log('vue 3D : OK')
+
+// Mobs des spawners : apparitions et morts, sans les mobs naturels, déjà là, revenus ou simplement disparus
+const { countMobs, spawnerType } = require('./mobs')
+{
+  mock.timers.enable({ apis: ['Date'], now: 1e12 })
+  const bot = Object.assign(new EventEmitter(), { _client: new EventEmitter(), entities: {}, entity: { position: { distanceTo: () => 0, clone () { return this } } } })
+  let game = true
+  const counter = countMobs(bot, { active: () => game, near: (_, position) => position === 'spawner' })
+  const spawn = (id, name, position, type = 'hostile') => bot.emit('entitySpawn', bot.entities[id] = { id, uuid: 'u' + id, name, type, position })
+  const smoke = id => bot._client.emit('entity_status', { entityId: id, entityStatus: 20 })
+  const die = id => bot.emit('entityDead', bot.entities[id])
+  bot.emit('login')
+  spawn(1, 'zombie', 'spawner'); die(1) // déjà là à l'arrivée
+  mock.timers.tick(11000)
+  assert.strictEqual(counter.take(), null)
+  spawn(2, 'zombie', 'spawner'); smoke(2) // les deux indices : compté une fois
+  bot.emit('entityGone', bot.entities[2]); spawn(2, 'zombie', 'spawner') // sorti de portée puis revenu
+  die(2); die(2)
+  spawn(3, 'blaze', 'loin'); smoke(3); bot.emit('entityGone', bot.entities[3]) // spawner caché ; disparu sans mourir
+  spawn(4, 'creeper', 'loin'); die(4) // naturel
+  spawn(5, 'item', 'spawner', 'other')
+  game = false; spawn(6, 'zombie', 'spawner'); smoke(6) // lobby
+  assert.deepStrictEqual(counter.take(), { zombie: { spawned: 1, dead: 1 }, blaze: { spawned: 1, dead: 0 } })
+  assert.strictEqual(counter.take(), null)
+  mock.timers.reset()
+  assert.strictEqual(spawnerType({ SpawnData: { entity: { id: 'minecraft:zombie' } } }), 'zombie')
+  assert.strictEqual(spawnerType(undefined), null)
+  const e = (t, v, s = 'a') => ({ t, s, k: 'mobs', v })
+  const list = [e(1, { zombie: { spawned: 9, dead: 9 } }), e(5, { zombie: { spawned: 2, dead: 1 } }), e(6, { zombie: { spawned: 1, dead: 2 }, blaze: { spawned: 4, dead: 0 } }), e(6, { pig: { spawned: 1, dead: 0 } }, 'b')]
+  assert.deepStrictEqual(summarize(list, 'a', 2, 10).mobs, [{ name: 'blaze', spawned: 4, dead: 0 }, { name: 'zombie', spawned: 3, dead: 3 }])
+}
+console.log('mobs des spawners : OK')

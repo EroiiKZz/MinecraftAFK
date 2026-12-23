@@ -109,6 +109,16 @@ body:not([data-view=activite]) #activite, body:not([data-view=vue3d]) #vue3d, bo
 .gain span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .gain b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .gain b.less { color: var(--doux); }
+#mobsCard { margin-top: 16px; }
+#mobs { width: 100%; margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#mobs th { height: 36px; padding: 0; text-align: left; font-weight: 400; }
+#mobs td, #mobs thead th:not(:first-child) { width: 104px; text-align: right; }
+#mobs td { font-weight: 600; }
+#mobs thead th { height: 28px; color: var(--doux); font-size: 12px; }
+#mobs tbody tr, #mobs tfoot tr { border-top: 1px solid var(--voile); }
+#mobs tfoot th { font-weight: 600; }
+#mobs img { width: 24px; height: 24px; margin-right: 10px; vertical-align: middle; image-rendering: pixelated; }
+@media (max-width: 520px) { #mobs td, #mobs thead th:not(:first-child) { width: 72px; } }
 
 /* ---------- Vue 3D ---------- */
 #vue3d { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }

@@ -64,6 +64,15 @@ function summarize (entries, server, from, to) {
     }
     items.sort((a, b) => b.count - a.count)
   }
+  const mobs = {}
+  for (const e of mine) {
+    if (e.k !== 'mobs' || e.t < from) continue
+    for (const [name, n] of Object.entries(e.v)) {
+      const m = mobs[name] ??= { name, spawned: 0, dead: 0 }
+      m.spawned += n.spawned
+      m.dead += n.dead
+    }
+  }
   const events = mine.filter(e => e.t >= from && (e.k === 'cut' || e.k === 'mention')).map(({ s, ...e }) => e).reverse()
   return {
     from,
@@ -72,6 +81,7 @@ function summarize (entries, server, from, to) {
     time,
     level,
     items,
+    mobs: Object.values(mobs).sort((a, b) => b.spawned - a.spawned || b.dead - a.dead),
     tracked: !!inv, // faux : pas encore d'inventaire relevé sur la période
     cuts: events.filter(e => e.k === 'cut').length,
     mentions: events.filter(e => e.k === 'mention').length,

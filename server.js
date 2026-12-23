@@ -15,6 +15,7 @@ const packs = require('./pack')
 const { norm, finalKick, retryDelay, autopilot } = require('./auto')
 const { openJournal, summarize, absences, countItems, BEAT } = require('./activity')
 const { watchScene } = require('./scene')
+const { countMobs } = require('./mobs')
 
 // Liste des serveurs, modifiée depuis la page et enregistrée dans servers.json
 const SERVERS = path.join(__dirname, 'servers.json')
@@ -247,7 +248,14 @@ function noteState (beat = false) {
   }
 }
 const itemLabel = item => { try { return item.customName != null ? require('prismarine-chat')(bot.registry).fromNotch(item.customName).toString().replace(/§./g, '') : undefined } catch { return undefined } }
-setInterval(() => noteState(true), BEAT)
+// Mobs des spawners comptés depuis le dernier relevé
+let mobs = null // { server, take }
+function noteMobs () {
+  const v = mobs?.take()
+  if (v) journal.add({ s: mobs.server, k: 'mobs', v })
+}
+process.on('exit', noteMobs)
+setInterval(() => { noteState(true); noteMobs() }, BEAT)
 setInterval(noteState, 5000)
 
 // Absence : personne devant la page (aucune page ouverte et active). Elle commence quand la dernière page active s'en va.
@@ -261,12 +269,14 @@ function updatePresence () {
   if (here === present) return
   present = here
   noteState(true) // inventaire et niveau exacts au départ et au retour
+  noteMobs()
   journal.add({ k: here ? 'back' : 'away' })
   const last = here && absences(journal.entries()).at(-1)
   if (last && Date.now() - last.to < 1000) broadcast({ type: 'welcome', summary: activity('absence', store.last) })
 }
 // Bilan demandé par la page : dernière absence, 24 h ou 7 jours
 function activity (range, id) {
+  noteMobs()
   const now = Date.now()
   let from = now - (range === 'week' ? 7 : 1) * 864e5, to = now
   if (range === 'absence') {
@@ -516,6 +526,8 @@ async function connect (id, again = false) {
     skins: () => Object.fromEntries(Object.values(b.players).map(p => [p.username, { skin: skinOf(p) ?? undefined, slim: p.skinData?.model === 'slim' || undefined }])),
     emit: m => viewers().forEach(ws => send(ws, m))
   })
+  noteMobs() // ceux de la connexion précédente
+  mobs = { server: p.id, ...countMobs(b, { active: () => bot === b && currentState() === 'jeu' }) }
   let connectedAt = 0
   const stuck = setTimeout(() => { sys('Le serveur ne répond pas'); b.end('timeout') }, 60000)
   const auto = pilot = autopilot(b, {
