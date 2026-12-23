@@ -9,11 +9,18 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@500&display=swap">
 <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body data-view="direct">
 <header id="top">
   <span id="brand"><img src="/logo.svg" alt="">Client AFK</span>
+  <nav id="nav" aria-label="Vues">
+    <a href="#direct" data-nav="direct"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Direct</span></a>
+    <a href="#sac" data-nav="sac" class="phone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12l1 12H5zM9 8a3 3 0 0 1 6 0"/></svg><span>Sac</span></a>
+    <a href="#joueurs" data-nav="joueurs" class="phone"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg><span>Joueurs</span></a>
+    <a href="#activite" data-nav="activite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Activité</span></a>
+    <a href="#vue3d" data-nav="vue3d"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></svg><span>Vue 3D</span></a>
+    <a href="#serveurs" data-nav="serveurs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg><span>Serveurs</span></a>
+  </nav>
   <button id="alerts" aria-pressed="false">Alertes</button>
-  <button id="manage">Serveurs</button>
 </header>
 <div id="head">
   <div class="bar">
@@ -36,11 +43,17 @@
   </dl>
 </div>
 
-<main>
+<div id="welcome" class="card" hidden>
+  <p><b>Pendant ton absence</b> <span id="welcomeText"></span></p>
+  <a class="btn" href="#activite">Voir le détail</a>
+  <button type="button" id="welcomeClose">Fermer</button>
+</div>
+
+<main id="direct">
   <section id="chat" class="card" aria-label="Chat">
     <div id="chatBar" class="bar">
       <h2>Chat</h2>
-      <div id="filters" role="group" aria-label="Filtrer le chat">
+      <div id="filters" class="seg" role="group" aria-label="Filtrer le chat">
         <button type="button" data-filter="all" aria-pressed="true">Tout</button>
         <button type="button" data-filter="players" aria-pressed="false">Joueurs</button>
         <button type="button" data-filter="mentions" aria-pressed="false">Mentions</button>
@@ -50,6 +63,7 @@
         <input id="search" type="search" placeholder="Chercher un message" title="Cherche dans tout l’historique du serveur" aria-label="Chercher dans l’historique" autocomplete="off">
         <button type="button" id="backToChat" hidden>Retour au chat</button>
       </form>
+      <button type="button" id="bagToggle" aria-pressed="true" title="Afficher ou masquer l’inventaire">Inventaire</button>
     </div>
     <div id="log" class="mc" tabindex="0" aria-label="Messages"></div>
     <div id="results" class="mc" tabindex="0" aria-label="Résultats" hidden></div>
@@ -89,8 +103,46 @@
   </section>
 </main>
 
-<dialog id="dlg" aria-labelledby="dlgTitle">
-  <div class="bar"><h2 id="dlgTitle">Serveurs</h2><button type="button" id="closeDlg">Fermer</button></div>
+<section id="activite" class="view" aria-label="Activité">
+  <div class="bar" id="actHead">
+    <h2 id="actTitle">Activité</h2>
+    <div id="ranges" class="seg" role="group" aria-label="Période">
+      <button type="button" data-range="absence" aria-pressed="true">Dernière absence</button>
+      <button type="button" data-range="day" aria-pressed="false">24 heures</button>
+      <button type="button" data-range="week" aria-pressed="false">7 jours</button>
+    </div>
+  </div>
+  <p id="actEmpty" class="empty" hidden></p>
+  <div id="actBody" hidden>
+    <dl id="actStats"></dl>
+    <div class="card" id="lineCard">
+      <h3>Connexion</h3>
+      <div id="line"></div>
+      <div id="lineAxis"></div>
+      <ul id="legend"></ul>
+    </div>
+    <div class="cols">
+      <div class="card"><h3>Coupures et mentions</h3><div id="events"></div></div>
+      <div class="card"><h3>Inventaire</h3><div id="gains"></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="vue3d" class="view" aria-label="Vue 3D">
+  <div id="stage" class="card">
+    <canvas id="gl" tabindex="0" aria-label="Le bot et les blocs autour de lui. Flèches pour tourner, plus et moins pour zoomer."></canvas>
+    <div id="labels" aria-hidden="true"></div>
+    <p id="glEmpty" class="empty"></p>
+    <div id="glTools">
+      <button type="button" id="roof" aria-pressed="false" hidden>Masquer le plafond</button>
+      <button type="button" id="glReset">Recentrer</button>
+    </div>
+  </div>
+  <p class="hint">Glisse pour tourner, molette ou pincement pour zoomer. L’image n’est redessinée que si quelque chose bouge.</p>
+</section>
+
+<section id="serveurs" class="view" aria-label="Serveurs">
+  <div class="card">
   <div id="srvList"></div>
   <form id="srvForm">
     <div class="bar"><h3 id="formTitle">Ajouter un serveur</h3><button type="button" id="newSrv" hidden>Ajouter un autre serveur</button></div>
@@ -106,11 +158,14 @@
     <label class="wide check" id="forget" hidden><input name="forgetPassword" type="checkbox"> Oublier le mot de passe enregistré</label>
     <button type="submit" class="primary wide">Enregistrer</button>
   </form>
-</dialog>
+  </div>
+</section>
 
 <div id="tip" class="mc"></div>
 <div id="toast" role="alert" hidden></div>
 <script src="/icons.js"></script>
 <script src="/app.js"></script>
+<script src="/activity.js"></script>
+<script src="/view3d.js"></script>
 </body>
 </html>

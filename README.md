@@ -18,12 +18,21 @@ Invoke-WebRequest https://github.com/ViaVersion/ViaProxy/releases/download/v3.5.
 ## Lancer
 
 1. `npm start`.
-2. Ouvre http://localhost:3000 et ajoute un serveur (la fenêtre s'ouvre toute seule la première fois).
+2. Ouvre http://localhost:3000 et ajoute un serveur (la vue « Serveurs » s'ouvre toute seule la première fois).
 
 Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé.
 
 ## Utiliser
 
+- **Vues** : Direct (chat, inventaire, joueurs), Activité, Vue 3D et Serveurs, en haut de la page. Sur téléphone, elles passent en bas
+  de l'écran, avec le sac et les joueurs à part. Le bouton « Inventaire » du chat masque l'inventaire ; un menu ouvert le fait revenir.
+- **Activité** : ce qui s'est passé pendant ta dernière absence, sur 24 h ou sur 7 jours : temps connecté, frise de la connexion,
+  coupures et leur raison, mentions, niveaux et différence d'inventaire entre le début et la fin.
+  Une absence commence quand la page est fermée, cachée ou sans activité depuis 5 min, et compte à partir de 10 min.
+  « Au lobby » veut dire que la boussole du serveur est dans la barre rapide. Le journal reste sur ton PC (`activity.jsonl`, 30 jours, jamais envoyé sur git).
+- **Vue 3D** : le bot, les joueurs et les blocs dans un rayon de 20 blocs, avec les textures du jeu. Glisse pour tourner, molette pour zoomer.
+  Sous un toit, le plafond est retiré pour voir l'intérieur. Elle reste légère : rien n'est calculé quand elle est fermée,
+  l'image n'est redessinée que si quelque chose bouge, et les blocs sont relus toutes les 3 s au plus. Les mobs sont de simples volumes.
 - **Chat** : tape un message ou une commande (`/warp afk`…), Entrée. Flèche haut = commandes précédentes.
   Chaque ligne a son heure, et la tête du joueur qui parle s'il est en ligne. Clique sur une tête pour lui écrire en `/msg`.
 - **Autocomplétion** : les commandes du serveur et les pseudos en ligne se proposent pendant que tu tapes.
@@ -33,7 +42,7 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
 - **Filtres du chat** : Tout, Joueurs, Mentions (les messages surlignés, voir Alertes) ou Serveur.
 - **Lobby** : clique sur l'objet de la barre du bas (boussole…) pour l'utiliser, le menu s'ouvre au-dessus de l'inventaire,
   clique sur le serveur voulu.
-- **Serveurs** : bouton « Serveurs » en haut pour ajouter, modifier ou supprimer un serveur
+- **Serveurs** : vue « Serveurs » pour ajouter, modifier ou supprimer un serveur
   (nom, adresse, port, pseudo, mot de passe `/login`, version). La liste est enregistrée dans `servers.json`.
   Choisis le serveur dans la liste déroulante puis « Se connecter » / « Se déconnecter ».
 - **`/login` automatique** : si un mot de passe est enregistré, il est envoyé seulement quand le serveur écrit `/login`

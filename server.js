@@ -13,6 +13,8 @@ const { render, esc, itemTip, senderName } = require('./chathtml')
 const { suggest } = require('./complete')
 const packs = require('./pack')
 const { norm, finalKick, retryDelay, autopilot } = require('./auto')
+const { openJournal, summarize, absences, countItems, BEAT } = require('./activity')
+const { watchScene } = require('./scene')
 
 // Liste des serveurs, modifiée depuis la page et enregistrée dans servers.json
 const SERVERS = path.join(__dirname, 'servers.json')
@@ -117,7 +119,7 @@ function cleanServer (s) {
 }
 
 // Seuls ces fichiers sont servis (rien d'autre du dossier : ni config, ni logs)
-const PAGES = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'], '/icons.js': ['icons.js', 'text/javascript'], '/logo.svg': ['logo.svg', 'image/svg+xml'] }
+const PAGES = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'], '/icons.js': ['icons.js', 'text/javascript'], '/activity.js': ['activity.js', 'text/javascript'], '/view3d.js': ['view3d.js', 'text/javascript'], '/logo.svg': ['logo.svg', 'image/svg+xml'] }
 const server = http.createServer((req, res) => {
   const m = req.url.match(/^\/pack\/([^/]+)\/([^/?]+)$/) // icônes extraites du pack de ressources du serveur
   if (m) {
@@ -213,11 +215,68 @@ function headOf (text, heads) {
 
 function log (html, text, alert = false, head = null) {
   const line = { html: mask(html), alert, head, time: Date.now() }
+  if (alert) note({ k: 'mention', text: mask(text), head })
   history.push(line)
   if (history.length > 200) history.shift()
   broadcast({ type: 'chat', ...line })
   writeLog((alert ? '[!] ' : '') + text)
 }
+
+// Journal d'activité (activity.js) : état de la connexion, coupures, mentions, niveau et inventaire
+const journal = openJournal(path.join(__dirname, 'activity.jsonl'))
+const note = e => { const s = profile?.id ?? store.last; if (s) journal.add({ s, ...e }) }
+let lastState = null, gameSince = 0, cutReason = null, inventoryDirty = false, lastLevel = null
+// Au lobby, la barre rapide contient la boussole du serveur (elle a un nom, pas une boussole normale)
+const atLobby = () => bot.inventory.slots.slice(36, 45).some(it => it?.name === 'compass' && it.customName != null)
+function currentState () {
+  if (status === 'connecté' && bot?.entity) return atLobby() ? 'lobby' : 'jeu'
+  return byUser ? 'arret' : 'coupe'
+}
+function noteState (beat = false) {
+  if (!(profile?.id ?? store.last)) return
+  const v = currentState()
+  if (v !== lastState || beat) note({ k: 'state', v })
+  if (v !== lastState) gameSince = v === 'jeu' ? Date.now() : 0
+  lastState = v
+  // en jeu depuis 15 s : l'inventaire et le niveau du monde sont arrivés, ce ne sont plus ceux du lobby
+  if (v !== 'jeu' || Date.now() - gameSince < 15000) return
+  if (bot.experience?.level != null && bot.experience.level !== lastLevel) note({ k: 'level', v: lastLevel = bot.experience.level })
+  if (beat && inventoryDirty) {
+    inventoryDirty = false
+    note({ k: 'inv', v: countItems(playerSlots().map(it => it && { name: it.name, count: it.count, label: itemLabel(it), icon: itemJSON(it).icon ?? undefined })) })
+  }
+}
+const itemLabel = item => { try { return item.customName != null ? require('prismarine-chat')(bot.registry).fromNotch(item.customName).toString().replace(/§./g, '') : undefined } catch { return undefined } }
+setInterval(() => noteState(true), BEAT)
+setInterval(noteState, 5000)
+
+// Absence : personne devant la page (aucune page ouverte et active). Elle commence quand la dernière page active s'en va.
+let present = false
+{ // site arrêté pendant que la page était ouverte : l'absence commence au dernier relevé
+  const all = journal.entries(), last = all.findLast(e => e.k === 'away' || e.k === 'back')
+  if (last?.k === 'back') journal.add({ k: 'away', t: all.at(-1).t })
+}
+function updatePresence () {
+  const here = [...wss.clients].some(ws => ws.here && ws.readyState === 1)
+  if (here === present) return
+  present = here
+  noteState(true) // inventaire et niveau exacts au départ et au retour
+  journal.add({ k: here ? 'back' : 'away' })
+  const last = here && absences(journal.entries()).at(-1)
+  if (last && Date.now() - last.to < 1000) broadcast({ type: 'welcome', summary: activity('absence', store.last) })
+}
+// Bilan demandé par la page : dernière absence, 24 h ou 7 jours
+function activity (range, id) {
+  const now = Date.now()
+  let from = now - (range === 'week' ? 7 : 1) * 864e5, to = now
+  if (range === 'absence') {
+    const last = absences(journal.entries()).at(-1)
+    if (!last) return { range, empty: true }
+    ;({ from, to } = last)
+  }
+  return { range, ...summarize(journal.entries(), id, from, to) }
+}
+
 const sys = text => log(`<i style="color:#aaa">» ${esc(text)}</i>`, '» ' + text)
 let pack = null // icônes du pack de ressources du serveur en cours
 const msgHTML = m => { try { return m?.json ? render(m.json, pack) : esc(String(m)) } catch { return esc(String(m)) } }
@@ -238,6 +297,7 @@ function setStatus (s) {
   status = s
   since = s === 'connecté' ? Date.now() : null
   broadcast({ type: 'status', status, since })
+  noteState()
 }
 
 // Texte Minecraft (JSON, NBT ou chaîne) -> HTML coloré
@@ -282,6 +342,11 @@ function itemJSON (item) {
   }
 }
 
+// 36 slots du joueur (27 sac + 9 barre) ; fenêtre ouverte : mineflayer ne les met à jour que dans la fenêtre
+function playerSlots () {
+  const w = bot.currentWindow
+  return w ? w.slots.slice(w.inventoryStart, w.inventoryStart + 36) : bot.inventory.slots.slice(9, 45)
+}
 function inventoryState () {
   if (!bot?.inventory) return { type: 'inventory', window: null, slots: [], held: 0 }
   const w = bot.currentWindow
@@ -290,13 +355,13 @@ function inventoryState () {
     held: bot.quickBarSlot,
     // fenêtre ouverte (menu du lobby, coffre…) : ses slots + l'inventaire du joueur à la suite
     window: w ? { title: textHTML(w.title) ?? esc(w.type), size: w.inventoryStart, slots: w.slots.slice(0, w.inventoryStart).map(itemJSON) } : null,
-    // 36 slots du joueur (27 sac + 9 barre) ; fenêtre ouverte : mineflayer ne les met à jour que dans la fenêtre
-    slots: (w ? w.slots.slice(w.inventoryStart, w.inventoryStart + 36) : bot.inventory.slots.slice(9, 45)).map(itemJSON)
+    slots: playerSlots().map(itemJSON)
   }
 }
 
 let pending = null
 function pushInventory () { // regroupe les rafales de updateSlot
+  inventoryDirty = true
   clearTimeout(pending)
   pending = setTimeout(() => broadcast(inventoryState()), 50)
 }
@@ -387,7 +452,10 @@ function askServer (text) {
 let connectSeq = 0 // une nouvelle connexion ou une déconnexion annule celle en cours de préparation
 // Reconnexion automatique : sauf après une déconnexion voulue (bouton, sécurité dégâts) ou une expulsion définitive
 let pilot = null
+let scene = null // vue 3D : ne travaille que pour les pages qui la montrent
+const viewers = () => [...wss.clients].filter(ws => ws.view3d)
 let stay = false // rester déconnecté
+let byUser = false // déconnecté par le bouton : pas une coupure
 let lastClick = 0 // dernier clic fait dans la page : l'objet « Quitter » du lobby expulse aussi
 let tries = 0, failingSince = 0, retryTimer = null
 function retry (p) {
@@ -401,6 +469,7 @@ function retry (p) {
 }
 function disconnect () {
   connectSeq++
+  byUser = true
   stay = true
   clearTimeout(retryTimer)
   if (bot) return bot.quit() // ViaProxy est arrêté au « end » du bot, une fois la déconnexion propre faite
@@ -415,7 +484,7 @@ async function connect (id, again = false) {
     return sys('Choisis un serveur dans la liste.')
   }
   clearTimeout(retryTimer)
-  stay = false
+  stay = byUser = false
   if (!again) tries = failingSince = 0
   const seq = ++connectSeq
   if (bot) { const old = bot; bot = null; old.end() } // bot = null avant : son « end » ne doit pas toucher la nouvelle connexion
@@ -441,6 +510,12 @@ async function connect (id, again = false) {
     target = { host: '127.0.0.1', port: PROXY_PORT, version: NATIVE }
   }
   const b = bot = mineflayer.createBot({ ...target, username: p.username, auth: 'offline' })
+  cutReason = null
+  scene = watchScene(b, {
+    watching: () => bot === b && viewers().length > 0,
+    skins,
+    emit: m => viewers().forEach(ws => send(ws, m))
+  })
   let connectedAt = 0
   const stuck = setTimeout(() => { sys('Le serveur ne répond pas'); b.end('timeout') }, 60000)
   const auto = pilot = autopilot(b, {
@@ -450,6 +525,7 @@ async function connect (id, again = false) {
     say: sys,
     onRefused: () => { stay = true; sys('Le serveur redemande le mot de passe : vérifie-le dans « Serveurs ». Reconnexion automatique arrêtée') }
   })
+  b.on('login', () => { gameSince = Date.now() }) // changement de monde : l'inventaire affiché est encore l'ancien
   b.on('title', text => auto.prompt(typeof text === 'string' ? text : JSON.stringify(text) ?? ''))
 
   b.once('spawn', () => {
@@ -517,6 +593,7 @@ async function connect (id, again = false) {
       const limit = (config.damageDisconnectSeconds ?? 30) * 1000
       if (limit > 0 && now - streakStart >= limit) {
         sys(`Dégâts continus depuis ${Math.round((now - streakStart) / 1000)} s (vie ${Math.round(b.health)}/20) : déconnexion de sécurité`)
+        cutReason = 'Sécurité dégâts'
         stay = true
         b.quit()
       }
@@ -526,15 +603,18 @@ async function connect (id, again = false) {
   b.on('kicked', reason => {
     const text = textHTML(reason)?.replace(/<[^>]+>/g, '') ?? String(reason)
     sys(`Expulsé : ${text}`)
+    cutReason = `Expulsé : ${text}`
     if ((finalKick(text) || Date.now() - lastClick < 5000) && !stay && p.reconnect) { stay = true; sys('Pas de reconnexion automatique après cette expulsion') }
   })
-  b.on('error', err => sys(`Erreur : ${err.message}`))
+  b.on('error', err => { sys(`Erreur : ${err.message}`); cutReason ??= err.message })
   b.on('end', reason => {
     clearTimeout(stuck)
     if (bot !== b) return // ancien bot remplacé par une nouvelle connexion
     bot = null
     stopProxy()
     sys(`Déconnecté (${reason})`)
+    // une tentative ratée pendant une panne n'est pas une nouvelle coupure ; un départ voulu non plus
+    if (connectedAt && !byUser) note({ k: 'cut', text: mask(cutReason ?? 'Connexion perdue') })
     if (connectedAt && Date.now() - connectedAt > 120000) tries = failingSince = 0 // la connexion tenait : nouvelle panne
     if (!retry(profile)) setStatus('déconnecté')
     pushInventory()
@@ -549,11 +629,19 @@ wss.on('connection', ws => {
   if (bot?.time?.timeOfDay != null) send(ws, { type: 'sky', time: bot.time.timeOfDay })
   send(ws, inventoryState())
   send(ws, hudState())
+  ws.on('close', updatePresence)
   ws.on('message', raw => {
     let m
     try { m = JSON.parse(raw) } catch { return }
     if (m.type === 'connect') return connect(m.id)
     if (m.type === 'disconnect') return disconnect()
+    if (m.type === 'presence') { ws.here = !!m.here; return updatePresence() }
+    if (m.type === 'activity') return send(ws, { type: 'activity', summary: activity(m.range, m.id) })
+    if (m.type === 'view3d') {
+      ws.view3d = !!m.on
+      if (m.on && status === 'connecté') scene?.refresh()
+      return
+    }
     if (m.type === 'search') {
       const s = store.servers.find(x => x.id === m.id)
       if (!s) return send(ws, { type: 'error', message: 'Choisis un serveur pour chercher dans son historique.' })

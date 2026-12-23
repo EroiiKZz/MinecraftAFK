@@ -5,3 +5,4 @@ config.json
 viaproxy/
 cache/
 *.zip
+activity.jsonl*

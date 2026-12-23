@@ -1,4 +1,4 @@
-/* global itemIcon, ASSETS */
+/* global itemIcon, ASSETS, View3D, askActivity, renderActivity, showWelcome */
 const $ = id => document.getElementById(id)
 const el = (tag, props = {}, ...children) => {
   const e = Object.assign(document.createElement(tag), props)
@@ -15,9 +15,13 @@ function connectWs () {
   ws.onmessage = e => { const m = JSON.parse(e.data); handlers[m.type]?.(m) }
   ws.onclose = () => { setStatus('site arrêté, relance npm start'); setTimeout(connectWs, 2000) }
 }
-const send = m => ws.readyState === 1 && ws.send(JSON.stringify(m))
+const send = m => ws?.readyState === 1 && ws.send(JSON.stringify(m))
 const handlers = {
-  init (m) { $('log').replaceChildren(); lastDay = ''; pinned = true; missed = 0; $('newer').hidden = true; m.history.forEach(addLine); setStatus(m.status, m.since) },
+  welcome: m => showWelcome(m.summary),
+  activity: m => renderActivity(m.summary),
+  scene: m => View3D.setScene(m),
+  entities: m => View3D.setEntities(m.list),
+  init (m) { sayPresence(true); applyView(); $('log').replaceChildren(); lastDay = ''; pinned = true; missed = 0; $('newer').hidden = true; m.history.forEach(addLine); setStatus(m.status, m.since) },
   servers (m) { ({ servers, current, versions, proxyVersions, parloirIds } = m); renderServers(m.last) },
   saved (m) { $('serverSel').value = m.id; fillForm(null); updateConnection() },
   error: m => toast(m.message),
@@ -32,13 +36,58 @@ const handlers = {
 }
 let toastTimer
 function toast (text) {
-  const t = $('toast'), host = $('dlg').open ? $('dlg') : document.body // une fenêtre ouverte passe devant le reste de la page
-  host.append(t)
+  const t = $('toast')
   t.textContent = text
   t.hidden = false
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => { t.hidden = true }, 6000)
 }
+
+/* ---------- Vues ---------- */
+// L'adresse porte la vue (#activite) : précédent, suivant et marque-pages marchent. « sac » et « joueurs » n'existent que sur téléphone.
+const VIEWS = ['direct', 'sac', 'joueurs', 'activite', 'vue3d', 'serveurs']
+let view = null
+function go (v) { // tout de suite, sans attendre « hashchange » : la vue doit être visible pour recevoir le focus
+  if (view === v) return
+  location.hash = v
+  applyView()
+}
+function applyView () {
+  view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'direct'
+  document.body.dataset.view = view
+  for (const a of $('nav').children) {
+    if (a.dataset.nav === view) a.setAttribute('aria-current', 'page')
+    else a.removeAttribute('aria-current')
+  }
+  if (view === 'activite') askActivity()
+  View3D.show(view === 'vue3d')
+  send({ type: 'view3d', on: view === 'vue3d' && !document.hidden })
+  if (view === 'direct' && pinned) toBottom()
+}
+window.addEventListener('hashchange', () => { if (location.hash.slice(1) !== view) applyView() })
+function setBag (on) {
+  localStorage.bag = on ? '1' : '0'
+  document.body.classList.toggle('nobag', !on)
+  $('bagToggle').setAttribute('aria-pressed', on)
+}
+$('bagToggle').onclick = () => setBag(document.body.classList.contains('nobag'))
+setBag(localStorage.bag !== '0')
+
+// Présence : page visible et utilisée depuis moins de 5 min. Sinon, l'absence commence (voir Activité).
+let lastInput = Date.now(), here = null
+function sayPresence (force = false) {
+  const now = !document.hidden && Date.now() - lastInput < 5 * 60e3
+  if (now === here && !force) return
+  here = now
+  send({ type: 'presence', here })
+}
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) document.addEventListener(type, () => { lastInput = Date.now(); if (!here) sayPresence() }, { passive: true })
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) lastInput = Date.now()
+  sayPresence()
+  send({ type: 'view3d', on: view === 'vue3d' && !document.hidden })
+})
+setInterval(() => sayPresence(), 30000)
 
 /* ---------- État de la connexion et chiffres clés ---------- */
 let sky = null, since = null
@@ -54,6 +103,7 @@ function renderClock () {
 function setStatus (s, start = null) {
   status = s
   since = start
+  View3D.setConnected(!!start)
   if (s !== 'connecté') { sky = null; for (const id of ['stHealth', 'stFood', 'stLevel']) $(id).textContent = '–' }
   updateConnection()
 }
@@ -78,7 +128,7 @@ function updateConnection () {
 setInterval(updateConnection, 10000)
 
 /* ---------- Liste des serveurs ---------- */
-let servers = [], current = null, versions = [], proxyVersions = [], parloirIds = [], status = '', editingId = null
+let servers = [], current = null, versions = [], proxyVersions = [], parloirIds = [], status = '', editingId = null, formReady = false
 function renderServers (last) {
   const sel = $('serverSel'), keep = sel.value
   sel.replaceChildren(...servers.map(s => new Option(`${s.name} (${s.username})`, s.id)))
@@ -91,15 +141,16 @@ function renderServers (last) {
   if (!f.version.options.length) f.version.replaceChildren(...[...versions].reverse().map(v => new Option(proxyVersions.includes(v) ? `${v} (via ViaProxy)` : v, v)), new Option('Détection automatique', ''))
 
   $('srvList').replaceChildren(...(servers.length ? servers.map(serverRow) : [el('p', { className: 'empty', textContent: 'La liste est vide. Ajoute ton premier serveur ci-dessous.' })]))
-  if (!servers.length && !$('dlg').open) { fillForm(null); $('dlg').showModal() }
+  if (!servers.length) go('serveurs')
+  if (!formReady) { formReady = true; fillForm(null) } // les versions viennent d'arriver
   updateConnection()
 }
 function serverRow (s) {
   const details = [`${s.username} sur ${s.host}${s.port === 25565 ? '' : ':' + s.port}`, s.version ? `version ${s.version}` : 'version détectée', s.hasPassword && '/login automatique', s.reconnect && 'reconnexion automatique', s.parloirResolved && `Parloir ${s.parloirResolved}`].filter(Boolean).join(', ')
   const btn = (textContent, onclick, className = '') => el('button', { type: 'button', textContent, onclick, className })
   return el('div', { className: 'srv' }, el('div', {}, el('b', { textContent: s.name }), el('small', { textContent: details })),
-    btn('Se connecter', () => { send({ type: 'connect', id: s.id }); $('serverSel').value = s.id; $('dlg').close() }),
-    btn('Modifier', () => fillForm(s)),
+    btn('Se connecter', () => { send({ type: 'connect', id: s.id }); $('serverSel').value = s.id; go('direct') }),
+    btn('Modifier', () => { fillForm(s); $('srvForm').scrollIntoView({ block: 'nearest' }); $('srvForm').elements.name.focus() }),
     btn('Supprimer', () => { if (confirm(`Supprimer « ${s.name} » de la liste ?`)) { send({ type: 'deleteServer', id: s.id }); if (editingId === s.id) fillForm(null) } }, 'danger'))
 }
 function fillForm (s) {
@@ -118,9 +169,7 @@ function fillForm (s) {
   f.version.value = s ? s.version : (f.version.options[0]?.value ?? '')
 }
 $('connectBtn').onclick = () => send({ type: $('connectBtn').dataset.act2, id: $('serverSel').value })
-$('serverSel').onchange = updateConnection
-$('manage').onclick = () => { fillForm(null); $('dlg').showModal() }
-$('closeDlg').onclick = () => $('dlg').close()
+$('serverSel').onchange = () => { updateConnection(); if (view === 'activite') askActivity() }
 $('newSrv').onclick = () => fillForm(null)
 $('srvForm').onsubmit = e => {
   e.preventDefault()
@@ -141,6 +190,7 @@ function headEl (name, skin, tag = 'i') {
   return h
 }
 function whisper (name) {
+  go('direct')
   $('input').value = `/msg ${name} `
   $('input').focus()
   hideCompletions()
@@ -280,10 +330,11 @@ $('send').onsubmit = e => {
 }
 // Comme en jeu : T ou / ouvre le chat, Échap ferme le menu
 document.addEventListener('keydown', e => {
-  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || $('dlg').open || e.target.matches('input, select, textarea')) return
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, select, textarea')) return
   if (e.key === 'Escape' && state.window) return send({ type: 'close' })
   if (e.key !== '/' && e.key.toLowerCase() !== 't') return
   e.preventDefault()
+  go('direct')
   input.focus()
   if (e.key === '/' && !input.value) { input.value = '/'; input.oninput() }
 })
@@ -404,6 +455,7 @@ function renderInventory () {
   const w = state.window
   const click = (area, index) => button => send({ type: 'click', area, index, button })
   $('windowCard').hidden = !w
+  document.body.classList.toggle('menu', !!w) // un menu ouvert montre l'inventaire même s'il est masqué
   if (w) {
     $('windowTitle').innerHTML = w.title
     fillGrid('windowGrid', w.slots.map((it, i) => slotEl(it, click('window', i))))
@@ -420,4 +472,4 @@ function renderInventory () {
 }
 $('close').onclick = () => send({ type: 'close' })
 
-connectWs()
+document.addEventListener('DOMContentLoaded', () => { connectWs(); applyView() }) // une fois activity.js et view3d.js chargés

@@ -130,3 +130,37 @@ assert.strictEqual(clicks.length, before)
 fake.emit('end')
 mock.timers.reset()
 console.log('reconnexion et lobby : OK')
+
+// Journal d'activité : frise, coupures, mentions, gains nets, trous quand le site est éteint
+const { summarize, absences, countItems } = require('./activity')
+{
+  const min = 60e3, s = 'a'
+  const states = [[0, 'jeu'], [2, 'jeu'], [4, 'coupe'], [5, 'lobby'], [6, 'jeu'], [8, 'jeu'], [20, 'jeu']].map(([t, v]) => ({ t: t * min, s, k: 'state', v }))
+  const inv = (t, n) => ({ t: t * min, s, k: 'inv', v: { iron_ingot: { name: 'iron_ingot', count: n }, ...(t ? {} : { bread: { name: 'bread', count: 2 } }) } })
+  const entries = [...states, inv(0, 10), inv(20, 74), { t: 4 * min, s, k: 'cut', text: 'x' }, { t: 7 * min, s: 'autre', k: 'cut', text: 'y' }, { t: 7 * min, s, k: 'mention', text: 'z' }].sort((a, b) => a.t - b.t)
+  const r = summarize(entries, s, 1 * min, 21 * min)
+  assert.deepStrictEqual(r.segments.map(x => [x.state, x.from / min, x.to / min]), [['jeu', 1, 4], ['coupe', 4, 5], ['lobby', 5, 6], ['jeu', 6, 10], ['ferme', 10, 20], ['jeu', 20, 21]])
+  assert.deepStrictEqual([r.cuts, r.mentions, r.level], [1, 1, null])
+  assert.deepStrictEqual(r.items.map(i => [i.name, i.count]), [['iron_ingot', 64], ['bread', -2]])
+  assert.deepStrictEqual(summarize([], s, 0, 1).segments, [])
+  const p = (t, k) => ({ t: t * min, k })
+  // un rechargement de page n'est pas une absence, même suivi d'une longue présence
+  assert.deepStrictEqual(absences([p(0, 'away'), p(30, 'back'), p(31, 'away'), p(31.01, 'back'), p(90, 'away'), p(91, 'back')]), [{ from: 0, to: 30 * min }])
+  assert.deepStrictEqual(Object.values(countItems([{ name: 'a', count: 3 }, null, { name: 'a', count: 4 }, { name: 'a', label: 'Clé', count: 1 }])).map(i => i.count), [7, 1])
+}
+console.log('journal : OK')
+
+// Vue 3D : dans une pièce fermée, seules les faces intérieures partent, et rien de l'extérieur
+const { scan, RADIUS, DOWN } = require('./scene')
+{
+  const registry = require('prismarine-registry')('1.21.4'), id = n => registry.blocksByName[n].defaultState
+  const stone = id('stone'), air = id('air')
+  const room = (x, y, z) => Math.abs(x) <= 2 && Math.abs(z) <= 2 && y >= 0 && y <= 2 ? air : stone
+  const s = scan(registry, room, { x: 0, y: 0, z: 0 })
+  assert.strictEqual(s.blocks.length / 5, 25 * 2 + 4 * 5 * 3)
+  assert.strictEqual(s.roof, DOWN + 3)
+  for (let i = 0; i < s.blocks.length; i += 5) if (s.blocks[i + 1] === DOWN - 1) assert.strictEqual(s.blocks[i + 4], 1) // sol : face du haut
+  assert.deepStrictEqual(s.palette, [{ name: 'stone', props: {} }])
+  assert.strictEqual(s.origin[0], -RADIUS)
+}
+console.log('vue 3D : OK')
