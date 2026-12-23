@@ -59,11 +59,26 @@ function applyView () {
     if (a.dataset.nav === view) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
   }
+  dockChat()
   if (view === 'activite') askActivity()
   View3D.show(view === 'vue3d')
   send({ type: 'view3d', on: view === 'vue3d' && !document.hidden })
-  if (view === 'direct' && pinned) toBottom()
+  if (pinned) toBottom()
 }
+// Un seul chat, le même partout : il passe à côté de la vue 3D quand elle est ouverte, avec ses filtres, sa recherche et la saisie en cours
+function dockChat () {
+  const home = view === 'vue3d' ? $('chatDock') : $('direct')
+  if ($('chat').parentNode !== home) home.prepend($('chat'))
+}
+function setChat3d (on) {
+  localStorage.chat3d = on ? '1' : '0'
+  document.body.classList.toggle('nochat', !on)
+  $('chatToggle').setAttribute('aria-pressed', on)
+  if (on && pinned) toBottom()
+}
+$('chatToggle').onclick = () => setChat3d(document.body.classList.contains('nochat'))
+// Écrire : dans la vue 3D on y reste, ailleurs on va au direct
+const openChat = () => view === 'vue3d' ? setChat3d(true) : go('direct')
 window.addEventListener('hashchange', () => { if (location.hash.slice(1) !== view) applyView() })
 function setBag (on) {
   localStorage.bag = on ? '1' : '0'
@@ -190,7 +205,7 @@ function headEl (name, skin, tag = 'i') {
   return h
 }
 function whisper (name) {
-  go('direct')
+  openChat()
   $('input').value = `/msg ${name} `
   $('input').focus()
   hideCompletions()
@@ -334,7 +349,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && state.window) return send({ type: 'close' })
   if (e.key !== '/' && e.key.toLowerCase() !== 't') return
   e.preventDefault()
-  go('direct')
+  openChat()
   input.focus()
   if (e.key === '/' && !input.value) { input.value = '/'; input.oninput() }
 })
@@ -472,4 +487,4 @@ function renderInventory () {
 }
 $('close').onclick = () => send({ type: 'close' })
 
-document.addEventListener('DOMContentLoaded', () => { connectWs(); applyView() }) // une fois activity.js et view3d.js chargés
+document.addEventListener('DOMContentLoaded', () => { setChat3d(localStorage.chat3d !== '0'); connectWs(); applyView() }) // une fois activity.js et view3d.js chargés

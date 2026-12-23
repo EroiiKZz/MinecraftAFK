@@ -84,7 +84,7 @@ function entities (bot, skins) {
     .map(({ e }) => ({
       me: e === bot.entity || undefined,
       player: e.type === 'player' ? (e.username ?? bot.username) : undefined,
-      skin: e.type === 'player' ? skins[e.username ?? bot.username] ?? undefined : undefined,
+      ...(e.type === 'player' ? skins[e.username ?? bot.username] : null), // { skin, slim }
       name: e.name,
       w: e.width || 0.6,
       h: e.height || 1.8,

@@ -112,7 +112,13 @@ body:not([data-view=activite]) #activite, body:not([data-view=vue3d]) #vue3d, bo
 
 /* ---------- Vue 3D ---------- */
 #vue3d { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
-#stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+#split { flex: 1; min-height: 0; display: flex; gap: 16px; }
+#chatDock { flex: 0 0 min(400px, 40%); display: flex; min-height: 0; }
+#chatDock #chat { flex: 1; min-width: 0; }
+#chatDock h2, #chatDock #bagToggle { display: none; }
+#chatDock #searchForm { flex: 1 1 200px; }
+.nochat #chatDock { display: none; }
+#stage { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; }
 #gl { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 #gl:active { cursor: grabbing; }
 #gl:focus-visible { outline-offset: -3px; }
@@ -161,6 +167,10 @@ main { flex: 1; min-height: 0; display: grid; gap: 16px; padding: 16px 24px 24px
   .menu #nav a[data-nav=sac]::after { content: ''; position: absolute; top: 8px; left: calc(50% + 8px); width: 8px; height: 8px; border-radius: 50%; background: var(--citron); }
   body { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
   #toast { bottom: 72px; }
+  #split { flex-direction: column; gap: 8px; }
+  #chatDock { flex: 0 0 45%; }
+  #chatDock #chat { display: flex; }
+  #chatDock #searchForm:not(:has(#backToChat:not([hidden]))), #vue3d > .hint { display: none; }
   .cols { grid-template-columns: minmax(0, 1fr) !important; }
   #actStats { grid-template-columns: repeat(2, 1fr) !important; }
   #welcome { margin: 12px 12px 0; flex-wrap: wrap; }

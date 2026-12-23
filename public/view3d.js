@@ -4,9 +4,10 @@
 const View3D = (() => {
   const DIRS = ['up', 'down', 'north', 'south', 'west', 'east'] // même ordre que scene.js
   const NORMALS = [[0, 1, 0], [0, -1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]
+  const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
   const canvas = $('gl')
   let gl, program, loc, atlasTex, shown = false, connected = false, queued = false
-  let scene = null, list = [], solid = null, glass = null, mobs = null, cut = false, building = 0
+  let scene = null, list = [], solid = null, glass = null, cut = false, building = 0
   let yaw = 0.7, pitch = 0.6, dist = 16, target = [0, 0, 0], view = null
 
   /* ---------- Textures : toutes dans une seule image, 64 x 64 cases de 16 pixels ---------- */
@@ -126,34 +127,107 @@ const View3D = (() => {
     redraw()
   }
 
-  // Joueurs : le modèle du jeu, avec leur skin. Mobs : un volume simple à leur taille.
-  const BODY = [[[-4, 24, -4], [8, 8, 8], [0, 0]], [[-4, 12, -2], [8, 12, 4], [16, 16]], [[-8, 12, -2], [4, 12, 4], [40, 16]], [[4, 12, -2], [4, 12, 4], [32, 48]], [[-4, 0, -2], [4, 12, 4], [0, 16]], [[0, 0, -2], [4, 12, 4], [16, 48]]]
-  let buildingMobs = 0
-  async function buildMobs () {
-    if (!scene) return
-    const mine = ++buildingMobs, out = [], origin = scene.origin
-    const spots = await Promise.all(list.map(e => place(e.player ? e.skin ?? STEVE : 'block/white_concrete')))
-    const steve = await place(STEVE)
-    if (mine !== buildingMobs) return
-    list.forEach((e, i) => {
-      let spot = spots[i] ?? steve
-      if (!spot) return
-      if (e.player && spot.h < 64) spot = steve // vieux skin 64x32 : pas de bras ni de jambe gauche
-      const w = e.w * 16, quads = e.player
-        ? BODY.flatMap(([from, dim, uv]) => box('', [64, 64], from, dim, uv))
-        : box('', [1, 1], [-w / 2, 0, -w / 2], [w, e.h * 16, w], [0, 0], { tint: 0x6FA8A0 }).map(q => ({ ...q, uv: [[0, 0], [1, 0], [1, 1], [0, 1]] }))
-      const scale = e.player ? 0.9375 : 1, [x, y, z] = e.at.map((c, k) => c - origin[k])
-      const turn = e.yaw * 180 / Math.PI + 180 // mineflayer : 0 = nord ; la face avant du modèle est au sud
-      for (const q of quads) pushQuad(out, { ...q, spot, pts: q.pts.map(p => rotate(p.map(c => c * scale), 'y', turn)) }, x, y, z)
+  /* ---------- Joueurs et mobs : une forme par skin, calculée une seule fois puis déplacée par la carte graphique ---------- */
+  // [position, taille, texture, texture de la 2e couche, épaisseur du relief] ; le bras d'un skin fin fait 3 pixels
+  const HAT = 0.9, CLOTHES = 0.6
+  const body = arm => [
+    [[-4, 24, -4], [8, 8, 8], [0, 0], [32, 0], HAT],
+    [[-4, 12, -2], [8, 12, 4], [16, 16], [16, 32], CLOTHES],
+    [[-4 - arm, 12, -2], [arm, 12, 4], [40, 16], [40, 32], CLOTHES],
+    [[4, 12, -2], [arm, 12, 4], [32, 48], [48, 48], CLOTHES],
+    [[-4, 0, -2], [4, 12, 4], [0, 16], [0, 32], CLOTHES],
+    [[0, 0, -2], [4, 12, 4], [16, 48], [0, 48], CLOTHES]
+  ]
+  // Skin d'avant la 1.8 (64 x 32) : le chapeau seul, et les mêmes membres des deux côtés
+  const OLD = [body(4)[0], ...body(4).slice(1).map(([from, dim, uv], i) => [from, dim, { 2: [40, 16], 4: [0, 16] }[i] ?? uv])]
+
+  // 2e couche en relief : les pixels remplis dépassent du corps, avec une tranche là où le voisin est vide
+  function relief (t, h, from, dim, uv, thick) {
+    const filled = (x, y) => t.data[(y * t.stride + x) * 4 + 3] > 127
+    const inner = box('', [64, h], from, dim, uv), outer = box('', [64, h], from, dim, uv, { grow: thick }), quads = []
+    let full = true
+    outer.forEach((face, f) => {
+      const [[u0, v0], , [u1, v1]] = face.uv, w = u1 - u0, H = v1 - v0
+      // point de la face, en pixels : en bas de la tranche (0) ou en haut (1)
+      const at = (x, y, top) => {
+        const [a, b, , d] = (top ? face : inner[f]).pts
+        return a.map((c, i) => c + (b[i] - c) * x / w + (d[i] - c) * y / H)
+      }
+      const has = (x, y) => x >= 0 && y >= 0 && x < w && y < H && filled(u0 + x, v0 + y)
+      let any = false
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < w; x++) {
+          if (!has(x, y)) { full = false; continue }
+          any = true
+          const X = x + 1, Y = y + 1, u = u0 + x, v = v0 + y
+          const edge = (...pts) => quads.push({ ...face, pts, uv: [[u, v], [u + 1, v], [u + 1, v + 1], [u, v + 1]], shade: face.shade * 0.8 })
+          if (!has(x - 1, y)) edge(at(x, y, 0), at(x, y, 1), at(x, Y, 1), at(x, Y, 0))
+          if (!has(X, y)) edge(at(X, y, 1), at(X, y, 0), at(X, Y, 0), at(X, Y, 1))
+          if (!has(x, y - 1)) edge(at(x, y, 0), at(X, y, 0), at(X, y, 1), at(x, y, 1))
+          if (!has(x, Y)) edge(at(x, Y, 1), at(X, Y, 1), at(X, Y, 0), at(x, Y, 0))
+        }
+      }
+      if (any) quads.push(face)
     })
-    mobs = upload(mobs, out)
+    return h === 32 && full ? [] : quads // vieux skin sans transparence : le jeu ignore ce chapeau plein
+  }
+  async function playerQuads (skin, slim) {
+    const spot = await place(skin)
+    if (!spot) return skin === STEVE ? [] : playerQuads(STEVE, false) // skin introuvable
+    const t = await getTexture(skin), old = spot.h * 2 === spot.w
+    // skin haute définition : le relief suit la grille de 64, un pixel sur deux ou plus
+    const step = spot.w / 64, small = step === 1 ? t : { stride: 64, data: Uint8Array.from({ length: 64 * spot.h / step * 4 }, (_, i) => t.data[(Math.floor((i >> 2) / 64) * t.stride + (i >> 2) % 64) * step * 4 + (i & 3)]) }
+    const h = old ? 32 : 64
+    return (old ? OLD : body(slim ? 3 : 4)).flatMap(([from, dim, uv, layer, thick]) =>
+      [...box('', [64, h], from, dim, uv), ...(layer ? relief(small, h, from, dim, layer, thick) : [])])
+      .map(q => ({ ...q, spot, pts: q.pts.map(p => p.map(c => c * 0.9375)) })) // taille d'un joueur en jeu
+  }
+  async function mobQuads (w, h) {
+    const spot = await place('block/white_concrete')
+    return !spot ? [] : box('', [1, 1], [-w * 8, 0, -w * 8], [w * 16, h * 16, w * 16], [0, 0], { tint: 0x6FA8A0 }).map(q => ({ ...q, spot, uv: [[0, 0], [1, 0], [1, 1], [0, 1]] }))
+  }
+  const shapes = new Map() // apparence -> { mesh } une fois prête
+  const lookOf = e => e.player ? `${e.skin ?? STEVE}|${e.slim ?? ''}` : `${e.w}|${e.h}`
+  function shapeOf (e) {
+    const key = lookOf(e)
+    if (!shapes.has(key)) {
+      const shape = { mesh: null }
+      shapes.set(key, shape)
+      ;(e.player ? playerQuads(e.skin ?? STEVE, e.slim) : mobQuads(e.w, e.h)).then(quads => {
+        if (shapes.get(key) !== shape) return
+        const out = []
+        for (const q of quads) pushQuad(out, q, 0, 0, 0)
+        shape.mesh = upload(null, out)
+        redraw()
+      }).catch(() => {})
+    }
+    return shapes.get(key)
+  }
+  function moveEntities () {
+    if (!scene) return
+    // ceux qui sont partis libèrent la carte graphique ; on en garde quelques-uns, ils reviennent souvent
+    if (shapes.size > 80) {
+      const used = new Set(list.map(lookOf))
+      for (const [key, shape] of shapes) if (!used.has(key)) { if (shape.mesh) gl.deleteBuffer(shape.mesh.buffer); shapes.delete(key) }
+    }
     const me = list.find(e => e.me)
-    if (me) target = [me.at[0] - origin[0], me.at[1] - origin[1] + 1, me.at[2] - origin[2]]
+    if (me) target = me.at.map((c, k) => c - scene.origin[k] + (k === 1 ? 1 : 0))
     redraw()
+  }
+  function drawEntities () {
+    for (const e of list) {
+      const { mesh } = shapeOf(e)
+      if (!mesh) continue
+      const a = e.yaw + Math.PI, c = Math.cos(a), s = Math.sin(a) // mineflayer : 0 = nord ; la face avant du modèle est au sud
+      const [x, y, z] = e.at.map((v, k) => v - scene.origin[k])
+      gl.uniformMatrix4fv(loc.o, false, [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x, y, z, 1])
+      drawMesh(mesh)
+    }
+    gl.uniformMatrix4fv(loc.o, false, IDENTITY)
   }
 
   /* ---------- WebGL ---------- */
-  const VERTEX = 'attribute vec3 p;attribute vec2 t;attribute vec4 c;uniform mat4 m;varying vec2 u;varying vec4 k;varying float h;void main(){gl_Position=m*vec4(p,1.);u=t;k=c;h=p.y;}'
+  const VERTEX = 'attribute vec3 p;attribute vec2 t;attribute vec4 c;uniform mat4 m;uniform mat4 o;varying vec2 u;varying vec4 k;varying float h;void main(){vec4 w=o*vec4(p,1.);gl_Position=m*w;u=t;k=c;h=w.y;}'
   const FRAGMENT = 'precision mediump float;uniform sampler2D a;uniform float cut;uniform float low;varying vec2 u;varying vec4 k;varying float h;void main(){if(h>cut)discard;vec4 x=texture2D(a,u);if(x.a<low)discard;gl_FragColor=vec4(x.rgb*k.rgb,x.a*k.a);}'
   function init () {
     gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: true, powerPreference: 'low-power' })
@@ -167,7 +241,7 @@ const View3D = (() => {
     }
     gl.linkProgram(program)
     gl.useProgram(program)
-    loc = Object.fromEntries(['m', 'cut', 'low'].map(n => [n, gl.getUniformLocation(program, n)]))
+    loc = Object.fromEntries(['m', 'o', 'cut', 'low'].map(n => [n, gl.getUniformLocation(program, n)]))
     atlasTex = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, atlasTex)
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
@@ -229,8 +303,9 @@ const View3D = (() => {
     gl.uniformMatrix4fv(loc.m, false, view)
     gl.uniform1f(loc.cut, cut && scene.roof != null ? scene.roof - 0.01 : 1e4)
     gl.uniform1f(loc.low, 0.5)
+    gl.uniformMatrix4fv(loc.o, false, IDENTITY)
     drawMesh(solid)
-    drawMesh(mobs)
+    drawEntities()
     gl.uniform1f(loc.low, 0.02)
     gl.depthMask(false)
     drawMesh(glass) // vitres et eau par-dessus
@@ -283,14 +358,13 @@ const View3D = (() => {
   $('roof').onclick = () => setCut(!cut)
   new ResizeObserver(redraw).observe(canvas)
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); gl = null })
-  canvas.addEventListener('webglcontextrestored', () => { solid = glass = mobs = null; if (init() && scene) { build(); buildMobs() } })
+  canvas.addEventListener('webglcontextrestored', () => { solid = glass = null; shapes.clear(); if (init() && scene) { build(); moveEntities() } })
 
   const message = text => { $('glEmpty').hidden = false; $('glEmpty').textContent = text }
   function clear () {
     scene = null
     list = []
     building++
-    buildingMobs++
     $('labels').replaceChildren()
     $('roof').hidden = true
     gl?.clear(gl.COLOR_BUFFER_BIT)
@@ -312,8 +386,8 @@ const View3D = (() => {
       $('roof').hidden = s.roof == null
       if (hadRoof !== (s.roof != null)) setCut(s.roof != null) // sous un plafond, on le retire d'office
       build()
-      buildMobs()
+      moveEntities()
     },
-    setEntities (l) { list = l; if (gl) buildMobs() }
+    setEntities (l) { list = l; if (gl) moveEntities() }
   }
 })()

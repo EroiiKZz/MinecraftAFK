@@ -513,7 +513,7 @@ async function connect (id, again = false) {
   cutReason = null
   scene = watchScene(b, {
     watching: () => bot === b && viewers().length > 0,
-    skins,
+    skins: () => Object.fromEntries(Object.values(b.players).map(p => [p.username, { skin: skinOf(p) ?? undefined, slim: p.skinData?.model === 'slim' || undefined }])),
     emit: m => viewers().forEach(ws => send(ws, m))
   })
   let connectedAt = 0

@@ -33,6 +33,8 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
 - **Vue 3D** : le bot, les joueurs et les blocs dans un rayon de 20 blocs, avec les textures du jeu. Glisse pour tourner, molette pour zoomer.
   Sous un toit, le plafond est retiré pour voir l'intérieur. Elle reste légère : rien n'est calculé quand elle est fermée,
   l'image n'est redessinée que si quelque chose bouge, et les blocs sont relus toutes les 3 s au plus. Les mobs sont de simples volumes.
+  Les joueurs portent le skin envoyé par le serveur, avec la deuxième couche (cheveux, veste, manches…) en relief ; sans skin, c'est Steve.
+  Le chat est à côté (en dessous sur téléphone), avec la saisie et les filtres. Le bouton « Chat » le masque, `T` ou `/` le rouvre.
 - **Chat** : tape un message ou une commande (`/warp afk`…), Entrée. Flèche haut = commandes précédentes.
   Chaque ligne a son heure, et la tête du joueur qui parle s'il est en ligne. Clique sur une tête pour lui écrire en `/msg`.
 - **Autocomplétion** : les commandes du serveur et les pseudos en ligne se proposent pendant que tu tapes.

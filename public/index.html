@@ -129,6 +129,7 @@
 </section>
 
 <section id="vue3d" class="view" aria-label="Vue 3D">
+  <div id="split">
   <div id="stage" class="card">
     <canvas id="gl" tabindex="0" aria-label="Le bot et les blocs autour de lui. Flèches pour tourner, plus et moins pour zoomer."></canvas>
     <div id="labels" aria-hidden="true"></div>
@@ -136,7 +137,10 @@
     <div id="glTools">
       <button type="button" id="roof" aria-pressed="false" hidden>Masquer le plafond</button>
       <button type="button" id="glReset">Recentrer</button>
+      <button type="button" id="chatToggle" aria-pressed="true" title="Afficher ou masquer le chat">Chat</button>
     </div>
+  </div>
+  <div id="chatDock"></div>
   </div>
   <p class="hint">Glisse pour tourner, molette ou pincement pour zoomer. L’image n’est redessinée que si quelque chose bouge.</p>
 </section>
