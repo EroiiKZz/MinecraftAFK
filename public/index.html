@@ -116,16 +116,31 @@
   <p id="actEmpty" class="empty" hidden></p>
   <div id="actBody" hidden>
     <dl id="actStats"></dl>
-    <div class="card" id="lineCard">
-      <h3>Connexion</h3>
-      <div id="line"></div>
-      <div id="lineAxis"></div>
-      <ul id="legend"></ul>
+    <div class="card" id="lootCard">
+      <div class="bar">
+        <h3>Loots des mobs</h3>
+        <div id="units" class="seg" role="group" aria-label="Rythme des loots">
+          <button type="button" data-unit="quarter" aria-pressed="false">Par 15 min</button>
+          <button type="button" data-unit="hour" aria-pressed="true">Par heure</button>
+          <button type="button" data-unit="day" aria-pressed="false">Par jour</button>
+        </div>
+      </div>
+      <div id="lootBody">
+        <div>
+          <div id="lootList" role="group" aria-label="Item affiché dans le graphique"></div>
+          <p id="lootNote" class="hint"></p>
+        </div>
+        <figure id="chart">
+          <figcaption id="chartTitle"></figcaption>
+          <div id="plot"><span id="yMax"></span><span id="yMid"></span><div id="bars" role="img"></div></div>
+          <div id="xAxis"></div>
+        </figure>
+      </div>
     </div>
     <div class="card" id="mobsCard">
       <h3>Mobs des spawners</h3>
       <table id="mobs">
-        <thead><tr><th scope="col">Mob</th><th scope="col">Apparus</th><th scope="col">Morts</th></tr></thead>
+        <thead><tr><th scope="col">Mob</th><th scope="col">Apparus</th><th scope="col">Morts</th><th scope="col">Par wither</th></tr></thead>
         <tbody id="mobRows"></tbody>
         <tfoot id="mobTotal"></tfoot>
       </table>
@@ -134,6 +149,12 @@
     <div class="cols">
       <div class="card"><h3>Coupures et mentions</h3><div id="events"></div></div>
       <div class="card"><h3>Inventaire</h3><div id="gains"></div></div>
+    </div>
+    <div class="card" id="lineCard">
+      <h3>Connexion</h3>
+      <div id="line"></div>
+      <div id="lineAxis"></div>
+      <ul id="legend"></ul>
     </div>
   </div>
 </section>

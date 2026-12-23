@@ -79,6 +79,7 @@ function summarize (entries, server, from, to) {
       }
     }
   }
+  const { farm, drops } = loots(mine.filter(e => e.k === 'mobs' && e.t >= from), mobs, segments)
   const events = mine.filter(e => e.t >= from && (e.k === 'cut' || e.k === 'mention')).map(({ s, ...e }) => e).reverse()
   return {
     from,
@@ -88,11 +89,38 @@ function summarize (entries, server, from, to) {
     level,
     items,
     mobs: Object.values(mobs).sort((a, b) => b.spawned - a.spawned || b.dead - a.dead),
+    farm,
+    drops,
     tracked: !!inv, // faux : pas encore d'inventaire relevé sur la période
     cuts: events.filter(e => e.k === 'cut').length,
     mentions: events.filter(e => e.k === 'mention').length,
     events: events.slice(0, 200)
   }
+}
+
+// Loots dans le temps : { farm: durée de farm (ms), drops: [{ t, dead, loot }] par quart d'heure }.
+// Les loots des morts trop lointaines sont estimés avec la moyenne du même mob, mort de la même cause.
+const QUARTER = 15 * 60e3
+function loots (records, mobs, segments) {
+  const quarters = new Map(), spans = []
+  for (const { t, v } of records) {
+    const start = t - BEAT, last = spans.at(-1) // un relevé couvre les 2 min d'avant
+    if (last && start - last[1] <= 10 * 60e3) last[1] = t // moins de 10 min sans mob : la farm tourne encore
+    else spans.push([start, t])
+    const at = Math.floor(t / QUARTER) * QUARTER
+    let q = quarters.get(at)
+    if (!q) quarters.set(at, q = { t: at, dead: 0, loot: {} })
+    for (const [name, n] of Object.entries(v)) {
+      q.dead += n.dead
+      for (const [cause, k] of Object.entries(n.by ?? {})) {
+        const all = mobs[name].by[cause], scale = Math.max(all.dead / all.near, 1)
+        for (const [item, count] of Object.entries(k.loot)) q.loot[item] = (q.loot[item] ?? 0) + count * scale
+      }
+    }
+  }
+  let farm = 0
+  for (const [a, b] of spans) for (const s of segments) if (s.state === 'jeu') farm += Math.max(0, Math.min(b, s.to) - Math.max(a, s.from))
+  return { farm, drops: [...quarters.values()] }
 }
 
 // Dernière connexion, lobby compris : { from, to }, to = null si elle dure encore ; null si aucune

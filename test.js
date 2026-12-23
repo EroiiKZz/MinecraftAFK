@@ -212,6 +212,13 @@ const { countMobs, spawnerType } = require('./mobs')
   const kill = (dead, bone) => ({ wither: { dead, near: dead, loot: { bone } } })
   const list = [e(1, { zombie: { spawned: 9, dead: 9 } }), e(5, { zombie: { spawned: 2, dead: 1 } }), e(6, { zombie: { spawned: 1, dead: 2, by: kill(2, 3) }, blaze: { spawned: 4, dead: 0, by: {} } }), e(7, { zombie: { spawned: 0, dead: 1, by: kill(1, 1) } }), e(6, { pig: { spawned: 1, dead: 0 } }, 'b')]
   assert.deepStrictEqual(summarize(list, 'a', 2, 10).mobs, [{ name: 'blaze', spawned: 4, dead: 0, by: {} }, { name: 'zombie', spawned: 3, dead: 4, by: kill(3, 4) }])
+  { // rythme : 20 min de farm, une heure d'arrêt, 2 min de farm ; un loot lointain est estimé (2 morts, 1 vue)
+    const min = 60e3, jeu = [...Array(46).keys()].map(i => ({ t: i * 2 * min, s: 'a', k: 'state', v: 'jeu' }))
+    const one = (dead, near, bone) => ({ skeleton: { spawned: dead, dead, by: { other: { dead, near, loot: { bone } } } } })
+    const r = summarize([...jeu, ...[2, 8, 14, 20].map(t => e(t * min, one(1, 1, 1))), e(82 * min, one(4, 0, 0))].sort((a, b) => a.t - b.t), 'a', 0, 90 * min)
+    assert.strictEqual(r.farm, 22 * min)
+    assert.deepStrictEqual(r.drops, [{ t: 0, dead: 3, loot: { bone: 6 } }, { t: 15 * min, dead: 1, loot: { bone: 2 } }, { t: 75 * min, dead: 4, loot: { bone: 0 } }])
+  }
   const m = 60e3, st = (t, v) => ({ t: t * m, s: 'a', k: 'state', v })
   assert.deepStrictEqual(lastSession([st(0, 'coupe'), st(1, 'lobby'), st(2, 'jeu')], 'a', 3 * m), { from: m, to: null })
   assert.deepStrictEqual(lastSession([st(1, 'jeu'), st(2, 'arret'), st(4, 'arret')], 'a', 5 * m), { from: m, to: 2 * m })

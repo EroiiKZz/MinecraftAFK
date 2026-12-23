@@ -81,8 +81,7 @@ body:not([data-view=activite]) #activite, body:not([data-view=vue3d]) #vue3d, bo
 /* ---------- Activité ---------- */
 #activite h3, #serveurs h3 { font-size: 16px; }
 #actHead { flex-wrap: wrap; margin-bottom: 16px; }
-#activite .card { padding: 16px; }
-#actStats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 20px; }
+#actStats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; margin-bottom: 20px; }
 #actStats dt { color: var(--doux); font-size: 12px; }
 #actStats dd { font-size: 28px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; }
 #actStats .low { color: var(--corail); }
@@ -109,24 +108,65 @@ body:not([data-view=activite]) #activite, body:not([data-view=vue3d]) #vue3d, bo
 .gain span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .gain b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .gain b.less { color: var(--doux); }
-#mobsCard { margin-top: 16px; }
+#activite #actBody > .card { margin-top: 16px; }
+#activite .card { padding: 20px; }
+
+/* Loots : la liste choisit ce que montre le graphique */
+#lootCard > .bar { flex-wrap: wrap; }
+#lootBody { display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr); gap: 32px; margin-top: 12px; }
+.lootHead, .loot { display: grid; grid-template-columns: 24px minmax(0, 1fr) 84px 72px; align-items: center; gap: 0 10px; width: 100%; padding: 0 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.lootHead { height: 28px; color: var(--doux); font-size: 12px; }
+.lootHead span:first-child { grid-column: 1 / 3; text-align: left; }
+.loot { height: 40px; border: 0; border-top: 1px solid var(--voile); border-radius: 0; background: none; font-size: 14px; font-weight: 400; }
+.loot:active { scale: 1; }
+.loot span { overflow: hidden; text-align: left; text-overflow: ellipsis; }
+.loot b { font-size: 18px; font-weight: 600; }
+.loot small { color: var(--doux); font-size: 13px; }
+.loot img, #mobs img { width: 24px; height: 24px; image-rendering: pixelated; }
+.loot[aria-pressed=true] { background: var(--actif); border-radius: var(--r-md); border-color: transparent; }
+#lootNote { margin-top: 10px; padding: 0 8px; }
+#chart { display: flex; flex-direction: column; margin: 0; min-width: 0; }
+#chart figcaption { height: 28px; margin-bottom: 10px; line-height: 28px; color: var(--doux); font-size: 12px; }
+#plot { position: relative; flex: 1; min-height: 200px; padding-left: 48px; border-bottom: 1px solid oklch(1 0 0 / 20%);
+  background: linear-gradient(var(--filet), var(--filet)) 48px 0 / 100% 1px no-repeat, linear-gradient(var(--filet), var(--filet)) 48px 50% / 100% 1px no-repeat; }
+#plot > span { position: absolute; left: 0; width: 40px; text-align: right; translate: 0 -50%; color: var(--doux); font-size: 12px; font-variant-numeric: tabular-nums; }
+#yMax { top: 0; }
+#yMid { top: 50%; }
+#bars { position: absolute; inset: 0 0 0 48px; display: flex; justify-content: space-around; }
+#bars > div { flex: 1; display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; }
+#bars i { width: 100%; max-width: 32px; border-radius: 4px 4px 0 0; background: var(--citron); }
+#bars .hov { cursor: default; }
+#bars > div:hover { background: var(--voile); }
+#xAxis { display: flex; justify-content: space-between; margin: 6px 0 0 48px; color: var(--doux); font-size: 12px; font-variant-numeric: tabular-nums; }
+#xAxis.one { justify-content: center; }
+
 #mobs { width: 100%; margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-#mobs th { height: 36px; padding: 0; text-align: left; font-weight: 400; }
-#mobs td, #mobs thead th:not(:first-child) { width: 104px; text-align: right; }
-#mobs td { font-weight: 600; }
-#mobs thead th { height: 28px; color: var(--doux); font-size: 12px; }
-#mobs tbody tr, #mobs tfoot tr { border-top: 1px solid var(--voile); }
-#mobs .cause { border: 0; }
-#mobs .cause td { width: auto; padding: 0 0 12px 34px; text-align: left; font-weight: 400; }
-#mobs .cause p { color: var(--doux); font-size: 12px; }
-#mobs .cause p b { margin-left: 6px; color: var(--texte); }
-#mobs ul { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 4px 0 0; padding: 0; list-style: none; }
+#mobs th { height: 44px; padding: 0; text-align: left; font-weight: 500; }
+#mobs td, #mobs thead th:not(:first-child) { width: 120px; padding: 0; text-align: right; }
+#mobs td { font-size: 16px; font-weight: 600; }
+#mobs small { color: var(--doux); font-size: 12px; font-weight: 400; }
+#mobs thead th { height: 28px; color: var(--doux); font-size: 12px; font-weight: 400; }
+#mobs tbody tr, #mobs tfoot tr { border-top: 1px solid var(--filet); }
+#mobs tbody .cause { border: 0; }
+#mobs .cause td { width: auto; padding: 0 0 10px 34px; text-align: left; font-size: 14px; font-weight: 400; }
+#mobs .cause div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 2px 16px; }
+#mobs .cause span { color: var(--doux); }
+#mobs .cause b { margin-left: 6px; color: var(--texte); font-weight: 600; }
+#mobs ul { display: flex; flex-wrap: wrap; gap: 2px 24px; margin: 0; padding: 0; list-style: none; }
 #mobs li { display: flex; align-items: center; gap: 6px; }
+#mobs li b { margin: 0; }
 #mobs li img { width: 20px; height: 20px; margin: 0; }
-#mobs li span { color: var(--doux); font-size: 12px; }
-#mobs tfoot th { font-weight: 600; }
-#mobs img { width: 24px; height: 24px; margin-right: 10px; vertical-align: middle; image-rendering: pixelated; }
-@media (max-width: 520px) { #ranges { width: 100%; } #ranges button { flex: 1 1 auto; padding: 0 4px; } #mobs td, #mobs thead th:not(:first-child) { width: 72px; } }
+#mobs img { margin-right: 10px; vertical-align: middle; }
+@media (max-width: 820px) {
+  #activite .card { padding: 14px; }
+  #lootBody { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .lootHead, .loot { grid-template-columns: 24px minmax(0, 1fr) 72px 60px; padding: 0 4px; }
+  #units { width: 100%; }
+  #units button { flex: 1; }
+  #mobs .cause td { padding-left: 0; }
+  #mobs .cause div { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) { #ranges { width: 100%; } #ranges button { flex: 1 1 auto; padding: 0 4px; } #mobs td, #mobs thead th:not(:first-child) { width: 68px; } #mobs td small { display: block; } }
 
 /* ---------- Vue 3D ---------- */
 #vue3d { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }

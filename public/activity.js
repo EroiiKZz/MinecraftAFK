@@ -3,6 +3,7 @@
 const STATES = { jeu: 'En jeu', lobby: 'Au lobby', coupe: 'Coupé', arret: 'Déconnecté par toi', ferme: 'Pas de relevé' }
 const WHEN = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 let range = 'session'
+const NUM = new Intl.NumberFormat('fr-FR')
 const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`
 function duration (ms) {
   const min = Math.round(ms / 60000)
@@ -34,7 +35,10 @@ function renderActivity (s) {
   }
   const online = (s.time.jeu ?? 0) + (s.time.lobby ?? 0)
   const gained = s.level ? s.level[1] - s.level[0] : 0
+  const dead = s.mobs.reduce((n, m) => n + m.dead, 0)
   $('actStats').replaceChildren(...[
+    ['Mobs tués', NUM.format(dead)],
+    ['Temps de farm', s.farm ? duration(s.farm) : '–'],
     ['Temps connecté', duration(online)],
     ['Coupures', s.cuts, s.cuts > 0],
     ['Mentions', s.mentions],
@@ -54,6 +58,8 @@ function renderActivity (s) {
   $('events').replaceChildren(...(s.events.length ? s.events.map(e =>
     el('div', { className: 'ev ' + e.k }, el('time', { textContent: WHEN.format(e.t), title: FULL.format(e.t) }), el('b', { textContent: e.k === 'cut' ? 'Coupure' : 'Mention' }), el('span', { textContent: e.text })))
     : [el('p', { className: 'empty', textContent: 'Ni coupure ni mention.' })]))
+  shown = s
+  renderLoots()
   renderMobs(s.mobs, s.around)
   $('gains').replaceChildren(...(s.items.length ? s.items.map(gainEl)
     : [el('p', { className: 'empty', textContent: s.tracked ? 'Ton inventaire n’a pas changé.' : 'Aucun changement relevé en jeu sur cette période.' })]))
@@ -66,9 +72,11 @@ const MOBS = {
   zombie_villager: 'Zombie-villageois', iron_golem: 'Golem de fer', guardian: 'Gardien', pig: 'Cochon', cow: 'Vache', chicken: 'Poulet',
   sheep: 'Mouton', rabbit: 'Lapin', villager: 'Villageois', squid: 'Poulpe', mooshroom: 'Champimeuh', wolf: 'Loup', horse: 'Cheval'
 }
-const NUM = new Intl.NumberFormat('fr-FR')
 function mobRow (label, m, icon) {
-  return el('tr', {}, el('th', { scope: 'row' }, ...(icon ? [icon] : []), label), el('td', { textContent: NUM.format(m.spawned) }), el('td', { textContent: NUM.format(m.dead) }))
+  const wither = m.by.wither?.dead ?? 0
+  const cell = (...content) => el('td', {}, ...content)
+  return el('tr', {}, el('th', { scope: 'row' }, ...(icon ? [icon] : []), label), cell(NUM.format(m.spawned)), cell(NUM.format(m.dead)),
+    cell(NUM.format(wither), el('small', { textContent: wither ? ` ${Math.round(wither / m.dead * 100)} %` : '' })))
 }
 const LOOT = {
   bone: 'Os', arrow: 'Flèche', rotten_flesh: 'Chair putréfiée', string: 'Ficelle', spider_eye: 'Œil d’araignée', gunpowder: 'Poudre à canon',
@@ -79,17 +87,110 @@ const LOOT = {
   sugar: 'Sucre', stick: 'Bâton', glass_bottle: 'Fiole', prismarine_shard: 'Éclat de prismarine', ink_sac: 'Poche d’encre'
 }
 const AVG = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
-// Morts d'une cause et leurs loots : moyenne par mob vue au sol, étendue aux morts trop lointaines pour voir leurs loots
+const lootName = name => LOOT[name] ?? name.replace(/_/g, ' ')
+function lootIcon (name) {
+  const icon = el('img', { alt: '' })
+  itemIcon({ name }).then(src => { if (src) icon.src = src; else icon.style.visibility = 'hidden' })
+  return icon
+}
+
+/* ---------- Loots : rythme et graphique ---------- */
+const UNITS = {
+  quarter: { ms: 15 * 60e3, per: '15 min', bars: 48, floor: d => d.setMinutes(Math.floor(d.getMinutes() / 15) * 15, 0, 0), next: d => d.setMinutes(d.getMinutes() + 15) },
+  hour: { ms: 3600e3, per: 'heure', bars: 72, floor: d => d.setMinutes(0, 0, 0), next: d => d.setHours(d.getHours() + 1) },
+  day: { ms: 864e5, per: 'jour', bars: 31, floor: d => d.setHours(0, 0, 0, 0), next: d => d.setDate(d.getDate() + 1) }
+}
+const ENOUGH = 5 * 60e3 // en dessous, un rythme par jour ne voudrait rien dire
+const DATE = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' })
+const CLOCK = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' })
+let unit = UNITS[localStorage.lootUnit] ? localStorage.lootUnit : 'hour', item = '', shown = null
+const amount = n => n >= 10 || Number.isInteger(n) ? NUM.format(Math.round(n)) : AVG.format(n)
+const countOf = loot => item ? loot[item] ?? 0 : Object.values(loot).reduce((a, b) => a + b, 0)
+function setUnit (u) {
+  unit = localStorage.lootUnit = u
+  for (const b of $('units').children) b.setAttribute('aria-pressed', b.dataset.unit === u)
+}
+for (const b of $('units').children) b.onclick = () => { setUnit(b.dataset.unit); renderLoots() }
+setUnit(unit)
+
+function renderLoots () {
+  const totals = {}
+  for (const d of shown.drops) for (const [name, n] of Object.entries(d.loot)) totals[name] = (totals[name] ?? 0) + n
+  const names = Object.keys(totals).sort((a, b) => totals[b] - totals[a])
+  $('lootCard').hidden = !names.length
+  if (!names.length) return
+  if (!totals[item]) item = ''
+  const u = UNITS[unit], steady = shown.farm >= ENOUGH
+  const row = (name, label, total, icon) => {
+    const b = el('button', { type: 'button', className: 'loot' }, icon, el('span', { textContent: label }),
+      el('b', { textContent: steady ? amount(total / shown.farm * u.ms) : '–' }), el('small', { textContent: NUM.format(Math.round(total)) }))
+    b.setAttribute('aria-pressed', name === item)
+    b.onclick = () => {
+      item = name
+      for (const x of $('lootList').querySelectorAll('button')) x.setAttribute('aria-pressed', x === b)
+      renderChart()
+    }
+    return b
+  }
+  $('lootList').replaceChildren(
+    el('div', { className: 'lootHead' }, el('span', { textContent: 'Item' }), el('span', { textContent: 'Par ' + u.per }), el('span', { textContent: 'Total' })),
+    ...(names.length > 1 ? [row('', 'Tous les loots', names.reduce((n, k) => n + totals[k], 0), el('i'))] : []),
+    ...names.map(k => row(k, lootName(k), totals[k], lootIcon(k))))
+  if (names.length === 1) $('lootList').lastChild.setAttribute('aria-pressed', true)
+  $('lootNote').textContent = steady
+    ? `Rythme moyen sur ${duration(shown.farm)} de farm${unit === 'day' ? ', pour 24 h sans arrêt' : ''}. Quantités approximatives.`
+    : 'Le rythme s’affiche après 5 min de farm. Quantités approximatives.'
+  renderChart()
+}
+// Une barre par quart d'heure, heure ou jour, à l'heure locale ; les plus récentes si la période est trop longue
+function renderChart () {
+  const u = UNITS[unit], d = new Date(shown.from), bars = []
+  u.floor(d)
+  while (d.getTime() < shown.to) {
+    const from = d.getTime()
+    u.next(d)
+    bars.push({ from, to: d.getTime(), n: 0, dead: 0 })
+  }
+  for (const q of shown.drops) {
+    const b = bars.find(b => q.t >= b.from && q.t < b.to)
+    if (b) { b.n += countOf(q.loot); b.dead += q.dead }
+  }
+  const cut = bars.length > u.bars, view = bars.slice(-u.bars)
+  const max = nice(Math.max(...view.map(b => b.n)))
+  const span = unit === 'day' ? b => DATE.format(b.from) : b => `${DATE.format(b.from)}, ${CLOCK.format(b.from)} à ${CLOCK.format(b.to)}`
+  const label = item ? lootName(item) : 'Tous les loots'
+  $('chartTitle').textContent = `${label} par ${u.per}` + (cut ? `, ${{ quarter: '12 dernières heures', hour: '3 derniers jours', day: '31 derniers jours' }[unit]}` : '')
+  $('yMax').textContent = NUM.format(max)
+  $('yMid').textContent = max > 1 ? NUM.format(max / 2) : ''
+  $('bars').replaceChildren(...view.map(b => {
+    const fill = el('i'), bar = el('div', { className: 'hov' }, fill)
+    fill.style.height = `${b.n / max * 100}%`
+    bar.dataset.tip = `<b>${NUM.format(Math.round(b.n))}</b> loots, ${plural(b.dead, 'mob')} tué${b.dead > 1 ? 's' : ''}<br>${span(b)}${b.to > shown.to && shown.to > Date.now() - 120e3 ? ' (en cours)' : ''}`
+    return bar
+  }))
+  const best = view.reduce((a, b) => b.n > a.n ? b : a)
+  $('bars').setAttribute('aria-label', `${label} : maximum ${NUM.format(Math.round(best.n))}, ${span(best)}.`)
+  const tick = b => unit === 'day' ? DATE.format(b.from) : view.length * u.ms > 864e5 ? WHEN.format(b.from) : CLOCK.format(b.from)
+  const ticks = view.length > 2 ? [view[0], view[Math.floor(view.length / 2)], view.at(-1)] : view
+  $('xAxis').className = ticks.length === 1 ? 'one' : ''
+  $('xAxis').replaceChildren(...ticks.map(b => el('span', { textContent: tick(b) })))
+}
+// Haut d'échelle rond, moitié entière comprise
+function nice (n) {
+  if (n <= 2) return n <= 1 ? 1 : 2
+  const p = 10 ** Math.floor(Math.log10(n))
+  return [1, 2, 4, 6, 8, 10].map(k => k * p).find(v => v >= n)
+}
+
+// Loots d'un type de mob selon sa mort : moyenne par mob vue au sol, étendue aux morts trop lointaines pour voir leurs loots
 function causeRow (cause, b) {
   const loots = Object.entries(b.loot).sort((x, y) => y[1] - x[1]).map(([name, count]) => {
-    const icon = el('img', { alt: '' }), each = count / Math.max(b.near, 1)
-    itemIcon({ name }).then(src => { if (src) icon.src = src; else icon.remove() })
-    return el('li', {}, icon, LOOT[name] ?? name.replace(/_/g, ' '), el('b', { textContent: '≈ ' + NUM.format(Math.round(each * Math.max(b.dead, b.near))) }),
-      el('span', { textContent: `${each < 0.01 ? '< 0,01' : AVG.format(each)} par mob` }))
+    const each = count / Math.max(b.near, 1)
+    return el('li', {}, lootIcon(name), lootName(name), el('b', { textContent: each < 0.01 ? '< 0,01' : AVG.format(each) }), el('small', { textContent: 'par mob' }))
   })
-  const row = el('td', { colSpan: 3 }, el('p', {}, cause === 'wither' ? 'Tués par le wither' : 'Tués autrement', el('b', { textContent: NUM.format(b.dead) })),
-    loots.length ? el('ul', {}, ...loots) : el('p', { className: 'empty', textContent: b.near ? 'Aucun loot vu au sol.' : 'Trop loin du bot pour voir les loots.' }))
-  return el('tr', { className: 'cause' }, row)
+  return el('tr', { className: 'cause' }, el('td', { colSpan: 4 }, el('div', {},
+    el('span', {}, cause === 'wither' ? 'Par le wither' : 'Autrement', el('b', { textContent: NUM.format(b.dead) })),
+    loots.length ? el('ul', {}, ...loots) : el('span', { textContent: b.near ? 'Aucun loot vu au sol.' : 'Trop loin du bot pour voir les loots.' }))))
 }
 function renderMobs (list, around) {
   $('mobsEmpty').textContent = 'Aucun mob de spawner vu sur cette période.' + (around
@@ -97,11 +198,10 @@ function renderMobs (list, around) {
   $('mobs').hidden = !list.length
   $('mobsEmpty').hidden = list.length > 0
   $('mobRows').replaceChildren(...list.flatMap(m => {
-    const icon = el('img', { alt: '' })
-    itemIcon({ name: m.name + '_spawn_egg' }).then(src => { if (src) icon.src = src; else icon.style.visibility = 'hidden' })
+    const icon = lootIcon(m.name + '_spawn_egg')
     return [mobRow(MOBS[m.name] ?? m.name.replace(/_/g, ' '), m, icon), ...['wither', 'other'].filter(c => m.by[c]?.dead).map(c => causeRow(c, m.by[c]))]
   }))
-  const total = list.reduce((t, m) => ({ spawned: t.spawned + m.spawned, dead: t.dead + m.dead }), { spawned: 0, dead: 0 })
+  const total = list.reduce((t, m) => ({ spawned: t.spawned + m.spawned, dead: t.dead + m.dead, by: { wither: { dead: t.by.wither.dead + (m.by.wither?.dead ?? 0) } } }), { spawned: 0, dead: 0, by: { wither: { dead: 0 } } })
   $('mobTotal').replaceChildren(...(list.length > 1 ? [mobRow('Total', total)] : []))
 }
 function gainEl (it) {
