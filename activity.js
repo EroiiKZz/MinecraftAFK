@@ -68,9 +68,15 @@ function summarize (entries, server, from, to) {
   for (const e of mine) {
     if (e.k !== 'mobs' || e.t < from) continue
     for (const [name, n] of Object.entries(e.v)) {
-      const m = mobs[name] ??= { name, spawned: 0, dead: 0 }
+      const m = mobs[name] ??= { name, spawned: 0, dead: 0, by: {} }
       m.spawned += n.spawned
       m.dead += n.dead
+      for (const [cause, k] of Object.entries(n.by ?? {})) { // absent des tout premiers relevés
+        const b = m.by[cause] ??= { dead: 0, near: 0, loot: {} }
+        b.dead += k.dead
+        b.near += k.near
+        for (const [item, count] of Object.entries(k.loot)) b.loot[item] = (b.loot[item] ?? 0) + count
+      }
     }
   }
   const events = mine.filter(e => e.t >= from && (e.k === 'cut' || e.k === 'mention')).map(({ s, ...e }) => e).reverse()
@@ -87,6 +93,20 @@ function summarize (entries, server, from, to) {
     mentions: events.filter(e => e.k === 'mention').length,
     events: events.slice(0, 200)
   }
+}
+
+// Dernière connexion, lobby compris : { from, to }, to = null si elle dure encore ; null si aucune
+function lastSession (entries, server, now) {
+  const states = entries.filter(e => e.s === server && e.k === 'state')
+  let session = null
+  states.forEach((e, i) => {
+    const online = e.v === 'jeu' || e.v === 'lobby', before = states[i - 1]
+    if (before && session?.to === null && e.t - before.t > GAP) session.to = before.t + BEAT // site éteint
+    if (online && session?.to !== null) session = { from: e.t, to: null }
+    if (!online && session?.to === null) session.to = e.t
+  })
+  if (session?.to === null && now - states.at(-1).t > GAP) session.to = states.at(-1).t + BEAT
+  return session
 }
 
 // Absences de plus de 10 min : du départ de la dernière page active à son retour
@@ -114,4 +134,4 @@ function countItems (slots) {
   return out
 }
 
-module.exports = { openJournal, summarize, absences, countItems, BEAT }
+module.exports = { openJournal, summarize, absences, lastSession, countItems, BEAT }

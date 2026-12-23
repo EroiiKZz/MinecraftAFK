@@ -116,9 +116,17 @@ body:not([data-view=activite]) #activite, body:not([data-view=vue3d]) #vue3d, bo
 #mobs td { font-weight: 600; }
 #mobs thead th { height: 28px; color: var(--doux); font-size: 12px; }
 #mobs tbody tr, #mobs tfoot tr { border-top: 1px solid var(--voile); }
+#mobs .cause { border: 0; }
+#mobs .cause td { width: auto; padding: 0 0 12px 34px; text-align: left; font-weight: 400; }
+#mobs .cause p { color: var(--doux); font-size: 12px; }
+#mobs .cause p b { margin-left: 6px; color: var(--texte); }
+#mobs ul { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 4px 0 0; padding: 0; list-style: none; }
+#mobs li { display: flex; align-items: center; gap: 6px; }
+#mobs li img { width: 20px; height: 20px; margin: 0; }
+#mobs li span { color: var(--doux); font-size: 12px; }
 #mobs tfoot th { font-weight: 600; }
 #mobs img { width: 24px; height: 24px; margin-right: 10px; vertical-align: middle; image-rendering: pixelated; }
-@media (max-width: 520px) { #mobs td, #mobs thead th:not(:first-child) { width: 72px; } }
+@media (max-width: 520px) { #ranges { width: 100%; } #ranges button { flex: 1 1 auto; padding: 0 4px; } #mobs td, #mobs thead th:not(:first-child) { width: 72px; } }
 
 /* ---------- Vue 3D ---------- */
 #vue3d { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }

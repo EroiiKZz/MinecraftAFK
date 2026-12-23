@@ -26,13 +26,16 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
 
 - **Vues** : Direct (chat, inventaire, joueurs), Activité, Vue 3D et Serveurs, en haut de la page. Sur téléphone, elles passent en bas
   de l'écran, avec le sac et les joueurs à part. Le bouton « Inventaire » du chat masque l'inventaire ; un menu ouvert le fait revenir.
-- **Activité** : ce qui s'est passé pendant ta dernière absence, sur 24 h ou sur 7 jours : temps connecté, frise de la connexion,
+- **Activité** : ce qui s'est passé pendant cette connexion, pendant ta dernière absence, sur 24 h ou sur 7 jours : temps connecté, frise de la connexion,
   coupures et leur raison, mentions, niveaux et différence d'inventaire entre le début et la fin.
   Une absence commence quand la page est fermée, cachée ou sans activité depuis 5 min, et compte à partir de 10 min.
   « Au lobby » veut dire que la boussole du serveur est dans la barre rapide. Le journal reste sur ton PC (`activity.jsonl`, 30 jours, jamais envoyé sur git).
 - **Mobs des spawners** (dans Activité) : combien sont apparus et morts, par type. Un mob compte s'il apparaît avec la fumée
   d'un spawner, ou à moins de 5 blocs d'un spawner du même type. Les mobs naturels sont ignorés,
   et un mob qui s'éloigne puis revient ne compte qu'une fois. « Morts » ne compte que les morts annoncées par le serveur, pas les disparitions.
+  Chaque mort est rangée en « tués par le wither » (effet Wither, crâne ou attaque du boss, d'après le dernier coup reçu, 1.19.4 et plus) ou
+  « tués autrement ». Les loots sont ceux que le bot voit tomber à la mort du mob, à 30 blocs au plus : la page donne la moyenne par mob et
+  l'étend aux morts plus lointaines, d'où le « ≈ ». Un loot envoyé droit dans un coffre par un plugin ne se voit pas.
   Le bot ne voit que les mobs que le serveur lui envoie, donc proches de lui, pas ceux de tous les chunks chargés. Si un plugin
   empile les mobs (« Zombie x12 »), une pile compte pour un.
 - **Vue 3D** : le bot, les joueurs et les blocs dans un rayon de 20 blocs, avec les textures du jeu. Glisse pour tourner, molette pour zoomer.

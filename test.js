@@ -132,7 +132,7 @@ mock.timers.reset()
 console.log('reconnexion et lobby : OK')
 
 // Journal d'activité : frise, coupures, mentions, gains nets, trous quand le site est éteint
-const { summarize, absences, countItems } = require('./activity')
+const { summarize, absences, lastSession, countItems } = require('./activity')
 {
   const min = 60e3, s = 'a'
   const states = [[0, 'jeu'], [2, 'jeu'], [4, 'coupe'], [5, 'lobby'], [6, 'jeu'], [8, 'jeu'], [20, 'jeu']].map(([t, v]) => ({ t: t * min, s, k: 'state', v }))
@@ -169,30 +169,53 @@ console.log('vue 3D : OK')
 const { countMobs, spawnerType } = require('./mobs')
 {
   mock.timers.enable({ apis: ['Date'], now: 1e12 })
-  const bot = Object.assign(new EventEmitter(), { _client: new EventEmitter(), entities: {}, entity: { position: { distanceTo: () => 0, clone () { return this } } } })
+  const { Vec3 } = require('vec3')
+  const farm = new Vec3(5, 0, 0), far = new Vec3(50, 0, 0), wild = new Vec3(0, 0, 9)
+  const bot = Object.assign(new EventEmitter(), { _client: new EventEmitter(), entities: {}, entity: { position: new Vec3(0, 0, 0) } })
   let game = true
-  const counter = countMobs(bot, { active: () => game, near: (_, position) => position === 'spawner' })
+  const counter = countMobs(bot, { active: () => game, near: (_, p) => p === farm || p === far })
   const spawn = (id, name, position, type = 'hostile') => bot.emit('entitySpawn', bot.entities[id] = { id, uuid: 'u' + id, name, type, position })
   const smoke = id => bot._client.emit('entity_status', { entityId: id, entityStatus: 20 })
   const die = id => bot.emit('entityDead', bot.entities[id])
+  const hit = (id, sourceTypeId, cause = 0) => bot._client.emit('damage_event', { entityId: id, sourceTypeId, sourceCauseId: cause, sourceDirectId: cause })
+  const drop = (id, name, count, position) => {
+    const e = bot.entities[id] = { id, name: 'item', type: 'other', position, getDroppedItem: () => ({ name, count }) }
+    bot.emit('entitySpawn', e); bot.emit('itemDrop', e); bot.emit('itemDrop', e) // un tas qui grossit renvoie son contenu
+  }
+  bot._client.emit('registry_data', { id: 'minecraft:damage_type', entries: ['fall', 'wither', 'mob_attack'].map(k => ({ key: 'minecraft:' + k })) })
+  bot._client.emit('registry_data', { id: 'minecraft:chat_type', entries: [] })
   bot.emit('login')
-  spawn(1, 'zombie', 'spawner'); die(1) // déjà là à l'arrivée
+  spawn(1, 'zombie', farm); die(1) // déjà là à l'arrivée
   mock.timers.tick(11000)
   assert.strictEqual(counter.take(), null)
-  spawn(2, 'zombie', 'spawner'); smoke(2) // les deux indices : compté une fois
-  bot.emit('entityGone', bot.entities[2]); spawn(2, 'zombie', 'spawner') // sorti de portée puis revenu
-  die(2); die(2)
-  spawn(3, 'blaze', 'loin'); smoke(3); bot.emit('entityGone', bot.entities[3]) // spawner caché ; disparu sans mourir
-  spawn(4, 'creeper', 'loin'); die(4) // naturel
-  spawn(5, 'item', 'spawner', 'other')
-  game = false; spawn(6, 'zombie', 'spawner'); smoke(6) // lobby
-  assert.deepStrictEqual(counter.take(), { zombie: { spawned: 1, dead: 1 }, blaze: { spawned: 1, dead: 0 } })
+  spawn(2, 'zombie', farm); smoke(2) // les deux indices : compté une fois
+  bot.emit('entityGone', bot.entities[2]); spawn(2, 'zombie', farm) // sorti de portée puis revenu
+  hit(2, 0); hit(2, 1); drop(100, 'rotten_flesh', 2, farm); die(2); die(2) // tombé, puis achevé par l'effet Wither
+  spawn(3, 'blaze', wild); smoke(3); bot.emit('entityGone', bot.entities[3]) // spawner caché ; disparu sans mourir
+  spawn(4, 'creeper', wild); drop(101, 'gunpowder', 1, wild); die(4) // naturel : ni lui ni son loot
+  spawn(5, 'zombie', farm); hit(5, 1); hit(5, 0); die(5); drop(102, 'rotten_flesh', 1, farm) // ordre inversé
+  spawn(7, 'skeleton', far); spawn(8, 'wither', wild, 'boss'); hit(7, 2, 9); die(7) // boss, trop loin pour voir le loot
+  mock.timers.tick(1000)
+  drop(103, 'dirt', 64, farm) // jeté par un joueur
+  game = false; spawn(6, 'zombie', farm); smoke(6) // lobby
+  mock.timers.tick(1000)
+  assert.deepStrictEqual(counter.take(), {
+    zombie: { spawned: 2, dead: 2, by: { wither: { dead: 1, near: 1, loot: { rotten_flesh: 2 } }, other: { dead: 1, near: 1, loot: { rotten_flesh: 1 } } } },
+    blaze: { spawned: 1, dead: 0, by: {} },
+    skeleton: { spawned: 1, dead: 1, by: { wither: { dead: 1, near: 0, loot: {} } } }
+  })
   assert.strictEqual(counter.take(), null)
   mock.timers.reset()
   assert.strictEqual(spawnerType({ SpawnData: { entity: { id: 'minecraft:zombie' } } }), 'zombie')
   assert.strictEqual(spawnerType(undefined), null)
   const e = (t, v, s = 'a') => ({ t, s, k: 'mobs', v })
-  const list = [e(1, { zombie: { spawned: 9, dead: 9 } }), e(5, { zombie: { spawned: 2, dead: 1 } }), e(6, { zombie: { spawned: 1, dead: 2 }, blaze: { spawned: 4, dead: 0 } }), e(6, { pig: { spawned: 1, dead: 0 } }, 'b')]
-  assert.deepStrictEqual(summarize(list, 'a', 2, 10).mobs, [{ name: 'blaze', spawned: 4, dead: 0 }, { name: 'zombie', spawned: 3, dead: 3 }])
+  const kill = (dead, bone) => ({ wither: { dead, near: dead, loot: { bone } } })
+  const list = [e(1, { zombie: { spawned: 9, dead: 9 } }), e(5, { zombie: { spawned: 2, dead: 1 } }), e(6, { zombie: { spawned: 1, dead: 2, by: kill(2, 3) }, blaze: { spawned: 4, dead: 0, by: {} } }), e(7, { zombie: { spawned: 0, dead: 1, by: kill(1, 1) } }), e(6, { pig: { spawned: 1, dead: 0 } }, 'b')]
+  assert.deepStrictEqual(summarize(list, 'a', 2, 10).mobs, [{ name: 'blaze', spawned: 4, dead: 0, by: {} }, { name: 'zombie', spawned: 3, dead: 4, by: kill(3, 4) }])
+  const m = 60e3, st = (t, v) => ({ t: t * m, s: 'a', k: 'state', v })
+  assert.deepStrictEqual(lastSession([st(0, 'coupe'), st(1, 'lobby'), st(2, 'jeu')], 'a', 3 * m), { from: m, to: null })
+  assert.deepStrictEqual(lastSession([st(1, 'jeu'), st(2, 'arret'), st(4, 'arret')], 'a', 5 * m), { from: m, to: 2 * m })
+  assert.deepStrictEqual(lastSession([st(1, 'jeu'), st(20, 'jeu')], 'a', 21 * m), { from: 20 * m, to: null }) // site éteint entre-temps
+  assert.strictEqual(lastSession([], 'a', 0), null)
 }
 console.log('mobs des spawners : OK')

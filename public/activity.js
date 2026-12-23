@@ -2,7 +2,7 @@
 // Vue « Activité » : bilan d'une période et frise de la connexion. Les calculs sont dans activity.js, côté serveur.
 const STATES = { jeu: 'En jeu', lobby: 'Au lobby', coupe: 'Coupé', arret: 'Déconnecté par toi', ferme: 'Pas de relevé' }
 const WHEN = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-let range = 'absence'
+let range = 'session'
 const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`
 function duration (ms) {
   const min = Math.round(ms / 60000)
@@ -25,7 +25,9 @@ function renderActivity (s) {
   $('actBody').hidden = !known
   $('actEmpty').hidden = known
   if (!known) {
-    $('actEmpty').textContent = s.empty
+    $('actEmpty').textContent = s.empty && s.range === 'session'
+      ? 'Aucune connexion enregistrée pour ce serveur.'
+      : s.empty
       ? 'Aucune absence de plus de 10 minutes pour l’instant. Ferme la page ou laisse-la de côté, le bilan t’attendra ici.'
       : 'Rien d’enregistré pour ce serveur sur cette période.'
     return
@@ -52,7 +54,7 @@ function renderActivity (s) {
   $('events').replaceChildren(...(s.events.length ? s.events.map(e =>
     el('div', { className: 'ev ' + e.k }, el('time', { textContent: WHEN.format(e.t), title: FULL.format(e.t) }), el('b', { textContent: e.k === 'cut' ? 'Coupure' : 'Mention' }), el('span', { textContent: e.text })))
     : [el('p', { className: 'empty', textContent: 'Ni coupure ni mention.' })]))
-  renderMobs(s.mobs)
+  renderMobs(s.mobs, s.around)
   $('gains').replaceChildren(...(s.items.length ? s.items.map(gainEl)
     : [el('p', { className: 'empty', textContent: s.tracked ? 'Ton inventaire n’a pas changé.' : 'Aucun changement relevé en jeu sur cette période.' })]))
 }
@@ -68,13 +70,36 @@ const NUM = new Intl.NumberFormat('fr-FR')
 function mobRow (label, m, icon) {
   return el('tr', {}, el('th', { scope: 'row' }, ...(icon ? [icon] : []), label), el('td', { textContent: NUM.format(m.spawned) }), el('td', { textContent: NUM.format(m.dead) }))
 }
-function renderMobs (list) {
+const LOOT = {
+  bone: 'Os', arrow: 'Flèche', rotten_flesh: 'Chair putréfiée', string: 'Ficelle', spider_eye: 'Œil d’araignée', gunpowder: 'Poudre à canon',
+  blaze_rod: 'Bâton de Blaze', ender_pearl: 'Perle de l’Ender', slime_ball: 'Boule de slime', magma_cream: 'Crème de magma', coal: 'Charbon',
+  wither_skeleton_skull: 'Crâne de wither squelette', wither_rose: 'Rose de Wither', iron_ingot: 'Lingot de fer', gold_ingot: 'Lingot d’or',
+  gold_nugget: 'Pépite d’or', leather: 'Cuir', beef: 'Bœuf cru', porkchop: 'Côtelette crue', chicken: 'Poulet cru', mutton: 'Mouton cru',
+  feather: 'Plume', poppy: 'Coquelicot', carrot: 'Carotte', potato: 'Pomme de terre', redstone: 'Redstone', glowstone_dust: 'Poudre lumineuse',
+  sugar: 'Sucre', stick: 'Bâton', glass_bottle: 'Fiole', prismarine_shard: 'Éclat de prismarine', ink_sac: 'Poche d’encre'
+}
+const AVG = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
+// Morts d'une cause et leurs loots : moyenne par mob vue au sol, étendue aux morts trop lointaines pour voir leurs loots
+function causeRow (cause, b) {
+  const loots = Object.entries(b.loot).sort((x, y) => y[1] - x[1]).map(([name, count]) => {
+    const icon = el('img', { alt: '' }), each = count / Math.max(b.near, 1)
+    itemIcon({ name }).then(src => { if (src) icon.src = src; else icon.remove() })
+    return el('li', {}, icon, LOOT[name] ?? name.replace(/_/g, ' '), el('b', { textContent: '≈ ' + NUM.format(Math.round(each * Math.max(b.dead, b.near))) }),
+      el('span', { textContent: `${each < 0.01 ? '< 0,01' : AVG.format(each)} par mob` }))
+  })
+  const row = el('td', { colSpan: 3 }, el('p', {}, cause === 'wither' ? 'Tués par le wither' : 'Tués autrement', el('b', { textContent: NUM.format(b.dead) })),
+    loots.length ? el('ul', {}, ...loots) : el('p', { className: 'empty', textContent: b.near ? 'Aucun loot vu au sol.' : 'Trop loin du bot pour voir les loots.' }))
+  return el('tr', { className: 'cause' }, row)
+}
+function renderMobs (list, around) {
+  $('mobsEmpty').textContent = 'Aucun mob de spawner vu sur cette période.' + (around
+    ? ` À portée du bot en ce moment : ${plural(around.spawners, 'spawner')}, ${plural(around.mobs, 'mob')}.` : '')
   $('mobs').hidden = !list.length
   $('mobsEmpty').hidden = list.length > 0
-  $('mobRows').replaceChildren(...list.map(m => {
+  $('mobRows').replaceChildren(...list.flatMap(m => {
     const icon = el('img', { alt: '' })
     itemIcon({ name: m.name + '_spawn_egg' }).then(src => { if (src) icon.src = src; else icon.style.visibility = 'hidden' })
-    return mobRow(MOBS[m.name] ?? m.name.replace(/_/g, ' '), m, icon)
+    return [mobRow(MOBS[m.name] ?? m.name.replace(/_/g, ' '), m, icon), ...['wither', 'other'].filter(c => m.by[c]?.dead).map(c => causeRow(c, m.by[c]))]
   }))
   const total = list.reduce((t, m) => ({ spawned: t.spawned + m.spawned, dead: t.dead + m.dead }), { spawned: 0, dead: 0 })
   $('mobTotal').replaceChildren(...(list.length > 1 ? [mobRow('Total', total)] : []))

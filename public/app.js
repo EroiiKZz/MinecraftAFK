@@ -22,7 +22,7 @@ const handlers = {
   scene: m => View3D.setScene(m),
   entities: m => View3D.setEntities(m.list),
   init (m) { sayPresence(true); applyView(); $('log').replaceChildren(); lastDay = ''; pinned = true; missed = 0; $('newer').hidden = true; m.history.forEach(addLine); setStatus(m.status, m.since) },
-  servers (m) { ({ servers, current, versions, proxyVersions, parloirIds } = m); renderServers(m.last) },
+  servers (m) { ({ servers, current, versions, proxyVersions, parloirIds } = m); renderServers(m.last); if (view === 'activite') askActivity() }, // à l'ouverture, le serveur choisi n'est connu qu'ici
   saved (m) { $('serverSel').value = m.id; fillForm(null); updateConnection() },
   error: m => toast(m.message),
   searchResults: renderResults,

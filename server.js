@@ -13,7 +13,7 @@ const { render, esc, itemTip, senderName } = require('./chathtml')
 const { suggest } = require('./complete')
 const packs = require('./pack')
 const { norm, finalKick, retryDelay, autopilot } = require('./auto')
-const { openJournal, summarize, absences, countItems, BEAT } = require('./activity')
+const { openJournal, summarize, absences, lastSession, countItems, BEAT } = require('./activity')
 const { watchScene } = require('./scene')
 const { countMobs } = require('./mobs')
 
@@ -249,7 +249,7 @@ function noteState (beat = false) {
 }
 const itemLabel = item => { try { return item.customName != null ? require('prismarine-chat')(bot.registry).fromNotch(item.customName).toString().replace(/§./g, '') : undefined } catch { return undefined } }
 // Mobs des spawners comptés depuis le dernier relevé
-let mobs = null // { server, take }
+let mobs = null // { server, take, around }
 function noteMobs () {
   const v = mobs?.take()
   if (v) journal.add({ s: mobs.server, k: 'mobs', v })
@@ -274,7 +274,7 @@ function updatePresence () {
   const last = here && absences(journal.entries()).at(-1)
   if (last && Date.now() - last.to < 1000) broadcast({ type: 'welcome', summary: activity('absence', store.last) })
 }
-// Bilan demandé par la page : dernière absence, 24 h ou 7 jours
+// Bilan demandé par la page : depuis la connexion, dernière absence, 24 h ou 7 jours
 function activity (range, id) {
   noteMobs()
   const now = Date.now()
@@ -284,7 +284,14 @@ function activity (range, id) {
     if (!last) return { range, empty: true }
     ;({ from, to } = last)
   }
-  return { range, ...summarize(journal.entries(), id, from, to) }
+  if (range === 'session') {
+    const last = lastSession(journal.entries(), id, now)
+    if (!last) return { range, empty: true }
+    from = last.from
+    to = last.to ?? now
+  }
+  const here = mobs?.server === id && bot && currentState() === 'jeu'
+  return { range, ...summarize(journal.entries(), id, from, to), around: here ? mobs.around() : null }
 }
 
 const sys = text => log(`<i style="color:#aaa">» ${esc(text)}</i>`, '» ' + text)
