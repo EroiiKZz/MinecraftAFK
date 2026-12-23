@@ -144,11 +144,16 @@ cd /var/www/minecraftafk
 ```
 
 `deploy.sh` installe tout, lance les tests, crée le service `minecraftafk` (il démarre avec la machine et se relance s'il plante) et affiche l'adresse de la page, sur le port 3513.
-**Pour mettre à jour, relance `./deploy.sh`** : il fait le `git pull` et redémarre le bot, qui se reconnecte tout seul.
+Il installe aussi la commande `afk`, utilisable depuis n'importe quel dossier :
 
-- État : `systemctl status minecraftafk`. Messages en direct : `journalctl -u minecraftafk -f` (Ctrl+C pour sortir).
-- Arrêter : `sudo systemctl stop minecraftafk`. Relancer : `sudo systemctl start minecraftafk`.
-- Port : `webPort` dans `config.json`, puis `./deploy.sh`.
+- `afk` : état et adresse de la page.
+- `afk restart`, `afk start`, `afk stop` : redémarrer, lancer, arrêter.
+- `afk logs` : messages en direct (Ctrl+C pour sortir).
+- `afk update` : mise à jour (`git pull`, installation, tests) et redémarrage. Le bot se reconnecte tout seul.
+
+À savoir :
+
+- Port : `webPort` dans `config.json`, puis `afk restart`.
 - Si `ufw` est actif, autorise ton réseau local, à adapter à ton IP : `sudo ufw allow from 192.168.0.0/16 to any port 3513 proto tcp`.
 - Une seule copie à la fois : deux bots avec le même pseudo se déconnectent l'un l'autre. Arrête celle de ton PC.
 - `config.json`, `servers.json`, `logs/` et `activity.jsonl` restent sur le serveur, lisibles par ton utilisateur seulement.

@@ -67,6 +67,7 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 UNIT
+sudo ln -sfn "$PWD/afk.sh" /usr/local/bin/afk # commande « afk », utilisable de partout
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet "$SERVICE"
 sudo systemctl restart "$SERVICE"
@@ -77,6 +78,7 @@ for _ in $(seq 20); do
   sleep 1
   if systemctl is-active --quiet "$SERVICE" && curl -fs -o /dev/null "http://127.0.0.1:$PORT/"; then
     echo "✓ En route : http://$(ip -4 route get 1.1.1.1 | grep -oP 'src \K\S+'):$PORT"
+    echo "  Ensuite : afk restart, afk stop, afk logs, afk update"
     exit 0
   fi
 done
