@@ -226,3 +226,11 @@ const { countMobs, spawnerType } = require('./mobs')
   assert.strictEqual(lastSession([], 'a', 0), null)
 }
 console.log('mobs des spawners : OK')
+
+// Accès : cette machine et le réseau local seulement
+{
+  const { isLocal } = require('./lan')
+  for (const ip of ['127.0.0.1', '::1', '192.168.1.20', '10.0.0.4', '172.16.0.1', '172.31.255.254', '::ffff:192.168.1.20', 'fe80::1', 'fd12::1']) assert(isLocal(ip), ip)
+  for (const ip of ['8.8.8.8', '172.32.0.1', '192.169.0.1', '::ffff:8.8.8.8', '2a02:a03f::1', '', undefined]) assert(!isLocal(ip), String(ip))
+  console.log('accès local : OK')
+}

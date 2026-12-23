@@ -112,9 +112,8 @@ sinon `default`, comme Parloir. Le fichier est seulement lu, jamais modifié.
 
 ## Réglages
 
-Les valeurs par défaut sont dans `config.example.json`. Pour les changer, copie-le en `config.json` et modifie la copie :
-elle n'est pas envoyée sur git.
-
+Les valeurs par défaut sont dans `config.example.json`. Pour en changer, crée `config.json` avec seulement les réglages à modifier :
+il passe devant, et n'est pas envoyé sur git.
 
 - `damageDisconnectSeconds` : sécurité dégâts (voir plus haut).
 - `alertWords` : mots qui déclenchent une alerte, en plus de ton pseudo.
@@ -125,4 +124,31 @@ elle n'est pas envoyée sur git.
 ## Accès depuis un autre appareil
 
 Par défaut la page n'est ouverte que sur ce PC (`webHost: 127.0.0.1`), car elle n'a pas de mot de passe :
-quiconque l'ouvre contrôle ton compte. Pour l'ouvrir au réseau local, mets `"webHost": "0.0.0.0"`.
+quiconque l'ouvre contrôle ton compte. Pour l'ouvrir au réseau local, mets `"webHost": "0.0.0.0"` : toute personne sur ta box ou ton wifi pourra alors s'en servir.
+Les adresses d'Internet sont toujours refusées, et la page ne s'ouvre que par IP ou `localhost`. N'ouvre pas ce port sur ta box, et ne le mets pas derrière Nginx :
+les visiteurs y arriveraient avec l'adresse du serveur, donc comme s'ils étaient chez toi.
+
+Par une IP locale, le navigateur bloque les notifications (il les réserve au https et à `localhost`). Le bip et le surlignage marchent.
+
+## Installer sur un serveur Ubuntu
+
+Il faut `git`, `curl`, Node.js 22 ou plus et Java 17 ou plus.
+
+```bash
+sudo apt install openjdk-21-jre-headless
+sudo mkdir /var/www/minecraftafk
+sudo chown $USER: /var/www/minecraftafk
+git clone https://github.com/EroiiKZz/MinecraftAFK.git /var/www/minecraftafk
+cd /var/www/minecraftafk
+./deploy.sh
+```
+
+`deploy.sh` installe tout, lance les tests, crée le service `minecraftafk` (il démarre avec la machine et se relance s'il plante) et affiche l'adresse de la page, sur le port 3513.
+**Pour mettre à jour, relance `./deploy.sh`** : il fait le `git pull` et redémarre le bot, qui se reconnecte tout seul.
+
+- État : `systemctl status minecraftafk`. Messages en direct : `journalctl -u minecraftafk -f` (Ctrl+C pour sortir).
+- Arrêter : `sudo systemctl stop minecraftafk`. Relancer : `sudo systemctl start minecraftafk`.
+- Port : `webPort` dans `config.json`, puis `./deploy.sh`.
+- Si `ufw` est actif, autorise ton réseau local, à adapter à ton IP : `sudo ufw allow from 192.168.0.0/16 to any port 3513 proto tcp`.
+- Une seule copie à la fois : deux bots avec le même pseudo se déconnectent l'un l'autre. Arrête celle de ton PC.
+- `config.json`, `servers.json`, `logs/` et `activity.jsonl` restent sur le serveur, lisibles par ton utilisateur seulement.

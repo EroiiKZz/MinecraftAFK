@@ -425,6 +425,14 @@ document.addEventListener('mousemove', e => {
   if (hov) placeTip(e, hov.dataset.tip)
   else if (!e.target.closest?.('.slot')) $('tip').style.display = 'none'
 })
+// En http par une IP locale, le navigateur ne donne pas navigator.clipboard : ancienne méthode
+function copyText (text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text)
+  const field = document.body.appendChild(el('textarea', { value: text }))
+  field.select()
+  document.execCommand('copy')
+  field.remove()
+}
 document.addEventListener('click', e => {
   const target = e.target.closest?.('[data-act]')
   if (!target || getSelection().toString()) return // une sélection de texte n'est pas un clic
@@ -432,7 +440,7 @@ document.addEventListener('click', e => {
   if (target.dataset.act === 'run') send({ type: 'chat', text: v.startsWith('/') ? v : '/' + v })
   if (target.dataset.act === 'suggest') { input.value = v; input.focus() }
   if (target.dataset.act === 'url') window.open(v, '_blank', 'noopener')
-  if (target.dataset.act === 'copy') navigator.clipboard?.writeText(v)
+  if (target.dataset.act === 'copy') copyText(v)
 })
 
 /* ---------- Inventaire ---------- */

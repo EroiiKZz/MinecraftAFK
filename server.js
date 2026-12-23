@@ -7,8 +7,8 @@ const { spawn } = require('child_process')
 require('./mutf8') // avant mineflayer : emojis et icônes des textes NBT décodés comme en Java
 const mineflayer = require('mineflayer')
 const { WebSocketServer } = require('ws')
-// Réglages : config.json (les tiens, non suivi par git), sinon les valeurs par défaut de config.example.json
-const config = require(fs.existsSync(path.join(__dirname, 'config.json')) ? './config.json' : './config.example.json')
+// Réglages : config.json (les tiens, non suivi par git) passe devant les valeurs par défaut de config.example.json
+const config = { ...require('./config.example.json'), ...(fs.existsSync(path.join(__dirname, 'config.json')) ? require('./config.json') : {}) }
 const { render, esc, itemTip, senderName } = require('./chathtml')
 const { suggest } = require('./complete')
 const packs = require('./pack')
@@ -16,13 +16,14 @@ const { norm, finalKick, retryDelay, autopilot } = require('./auto')
 const { openJournal, summarize, absences, lastSession, countItems, BEAT } = require('./activity')
 const { watchScene } = require('./scene')
 const { countMobs } = require('./mobs')
+const { isLocal } = require('./lan')
 
 // Liste des serveurs, modifiée depuis la page et enregistrée dans servers.json
 const SERVERS = path.join(__dirname, 'servers.json')
 const store = fs.existsSync(SERVERS) ? JSON.parse(fs.readFileSync(SERVERS, 'utf8')) : { servers: [], last: null }
 for (const s of store.servers) { s.reconnect ??= true; s.menuItem ??= 'Connexion' } // serveurs enregistrés avant ces options
 function saveStore () {
-  fs.writeFileSync(SERVERS + '.tmp', JSON.stringify(store, null, 2))
+  fs.writeFileSync(SERVERS + '.tmp', JSON.stringify(store, null, 2), { mode: 0o600 }) // mot de passe en clair : lisible par toi seul (Linux)
   fs.renameSync(SERVERS + '.tmp', SERVERS) // un arrêt en pleine écriture ne corrompt pas la liste
 }
 let profile = null // serveur de la connexion en cours
@@ -39,7 +40,7 @@ function stopProxy () {
   proxy = null
 }
 process.on('exit', stopProxy) // ViaProxy ne doit pas survivre à server.js
-process.on('SIGINT', () => process.exit())
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit()) // SIGTERM : arrêt demandé par systemd
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const portOpen = port => new Promise(resolve => {
@@ -133,6 +134,8 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': page[1] + '; charset=utf-8', 'Cache-Control': 'no-cache' })
   fs.createReadStream(path.join(__dirname, 'public', page[0])).pipe(res)
 })
+// La page n'a pas de mot de passe : ce qui ne vient pas de cette machine ou du réseau local est coupé, même si le port est ouvert par erreur
+server.on('connection', socket => { if (!isLocal(socket.remoteAddress)) socket.destroy() })
 // Seule notre page peut se brancher : sans ça, n'importe quel site ouvert dans le navigateur piloterait le compte et lirait le chat
 function fromOurPage ({ origin, req }) {
   try {
@@ -716,6 +719,7 @@ wss.on('connection', ws => {
   })
 })
 
+server.on('error', e => { console.error(`Page impossible à ouvrir sur ${config.webHost}:${config.webPort} : ${e.message}`); process.exit(1) })
 server.listen(config.webPort, config.webHost, () => {
   console.log(`Interface : http://${config.webHost === '0.0.0.0' ? 'localhost' : config.webHost}:${config.webPort}`)
   if (store.last) connect(store.last) // reprend le dernier serveur utilisé au lancement
