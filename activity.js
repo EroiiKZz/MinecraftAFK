@@ -2,6 +2,7 @@
 // Un fichier texte, une ligne JSON par relevé : { t, s: serveur, k: genre, … }
 const fs = require('fs')
 const BEAT = 2 * 60e3 // un relevé toutes les 2 min : au-delà de deux relevés manqués, le site était fermé
+const ONLINE = new Set(['jeu', 'afk', 'lobby'])
 const GAP = BEAT * 2.5
 const KEEP = 30 * 864e5 // 30 jours gardés
 
@@ -26,7 +27,37 @@ function openJournal (file) {
   }
 }
 
-// Bilan d'un serveur entre deux dates. États : jeu, lobby, coupe (coupure), arret (déconnexion voulue), ferme (site éteint)
+// Tableau de droite de VikingCraft : { zone: dans la Zone AFK, tickets: solde ou null }
+// « ☄ Tickets 5763 /afk » ; « Prochain ticket 10s » n'est pas un solde. Un grand solde peut être abrégé (14.4K).
+function readSidebar (lines) {
+  let zone = false, tickets = null
+  for (const line of lines) {
+    const text = line.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    if (/\bzone afk\b/i.test(text)) zone = true
+    const m = text.match(/\btickets\b\D*(\d(?:[\d.,\s]*\d)?)(?:\s*([km])\b)?/i)
+    if (!m) continue
+    const unit = { k: 1e3, m: 1e6 }[m[2]?.toLowerCase()]
+    tickets = unit ? Math.round(parseFloat(m[1].replace(/\s/g, '').replace(',', '.')) * unit) : Number(m[1].replace(/\D/g, ''))
+  }
+  return { zone, tickets }
+}
+
+// Tickets gagnés : la somme des hausses du solde. Une baisse est un achat à la boutique, elle n'enlève rien aux gains.
+function countTickets (records, from) {
+  let last = null, seen = false
+  const out = { won: 0, spent: 0, balance: null }
+  for (const { t, v } of records) {
+    if (t >= from) {
+      seen = true
+      if (last != null) { if (v > last) out.won += v - last; else out.spent += last - v }
+    }
+    last = v
+  }
+  out.balance = last
+  return seen ? out : null
+}
+
+// Bilan d'un serveur entre deux dates. États : jeu, afk (Zone AFK), lobby, coupe (coupure), arret (déconnexion voulue), ferme (site éteint)
 function summarize (entries, server, from, to) {
   const mine = entries.filter(e => e.s === server && e.t <= to)
   const segments = []
@@ -80,7 +111,8 @@ function summarize (entries, server, from, to) {
     }
   }
   const { farm, drops } = loots(mine.filter(e => e.k === 'mobs' && e.t >= from), mobs, segments)
-  const events = mine.filter(e => e.t >= from && (e.k === 'cut' || e.k === 'mention')).map(({ s, ...e }) => e).reverse()
+  const pick = kind => mine.filter(e => e.t >= from && e.k === kind).map(({ s, k, ...e }) => e).reverse()
+  const cuts = pick('cut'), mentions = pick('mention')
   return {
     from,
     to,
@@ -92,9 +124,11 @@ function summarize (entries, server, from, to) {
     farm,
     drops,
     tracked: !!inv, // faux : pas encore d'inventaire relevé sur la période
-    cuts: events.filter(e => e.k === 'cut').length,
-    mentions: events.filter(e => e.k === 'mention').length,
-    events: events.slice(0, 200)
+    tickets: countTickets(mine.filter(e => e.k === 'tickets'), from),
+    cuts: cuts.length,
+    mentions: mentions.length,
+    cutList: cuts.slice(0, 100),
+    mentionList: mentions.slice(0, 200)
   }
 }
 
@@ -128,7 +162,7 @@ function lastSession (entries, server, now) {
   const states = entries.filter(e => e.s === server && e.k === 'state')
   let session = null
   states.forEach((e, i) => {
-    const online = e.v === 'jeu' || e.v === 'lobby', before = states[i - 1]
+    const online = ONLINE.has(e.v), before = states[i - 1]
     if (before && session?.to === null && e.t - before.t > GAP) session.to = before.t + BEAT // site éteint
     if (online && session?.to !== null) session = { from: e.t, to: null }
     if (!online && session?.to === null) session.to = e.t
@@ -162,4 +196,4 @@ function countItems (slots) {
   return out
 }
 
-module.exports = { openJournal, summarize, absences, lastSession, countItems, BEAT }
+module.exports = { openJournal, summarize, absences, lastSession, countItems, readSidebar, BEAT }

@@ -132,7 +132,7 @@ mock.timers.reset()
 console.log('reconnexion et lobby : OK')
 
 // Journal d'activité : frise, coupures, mentions, gains nets, trous quand le site est éteint
-const { summarize, absences, lastSession, countItems } = require('./activity')
+const { summarize, absences, lastSession, countItems, readSidebar } = require('./activity')
 {
   const min = 60e3, s = 'a'
   const states = [[0, 'jeu'], [2, 'jeu'], [4, 'coupe'], [5, 'lobby'], [6, 'jeu'], [8, 'jeu'], [20, 'jeu']].map(([t, v]) => ({ t: t * min, s, k: 'state', v }))
@@ -147,6 +147,17 @@ const { summarize, absences, lastSession, countItems } = require('./activity')
   // un rechargement de page n'est pas une absence, même suivi d'une longue présence
   assert.deepStrictEqual(absences([p(0, 'away'), p(30, 'back'), p(31, 'away'), p(31.01, 'back'), p(90, 'away'), p(91, 'back')]), [{ from: 0, to: 30 * min }])
   assert.deepStrictEqual(Object.values(countItems([{ name: 'a', count: 3 }, null, { name: 'a', count: 4 }, { name: 'a', label: 'Clé', count: 1 }])).map(i => i.count), [7, 1])
+}
+{ // tableau de la Zone AFK de VikingCraft, puis solde : gains, achat, gain fait hors du site
+  const board = ['EroiiKZz', '$ Argent 254M', '★ Niveau 127 /niveau', '💎 Perles 40 /buy', 'Zone AFK', '☄ Tickets 5763 /afk', '⌚ Prochain ticket 10s']
+  assert.deepStrictEqual(readSidebar(board), { zone: true, tickets: 5763 })
+  assert.deepStrictEqual(readSidebar(board.map(l => l + ' | 7')), { zone: true, tickets: 5763 }) // score affiché à droite
+  assert.deepStrictEqual(['Tickets 14.4K', 'Tickets 5 763', 'Tickets : 12,345 /afk', 'Prochain ticket 10s'].map(l => readSidebar([l]).tickets), [14400, 5763, 12345, null])
+  const k = (t, v) => ({ t, s: 'a', k: 'tickets', v })
+  const list = [k(1, 90), k(5, 100), k(6, 130), k(7, 30), k(8, 45)]
+  assert.deepStrictEqual(summarize(list, 'a', 3, 9).tickets, { won: 55, spent: 100, balance: 45 })
+  assert.deepStrictEqual(summarize(list, 'a', 0, 9).tickets, { won: 55, spent: 100, balance: 45 })
+  assert.strictEqual(summarize(list, 'a', 9, 10).tickets, null)
 }
 console.log('journal : OK')
 

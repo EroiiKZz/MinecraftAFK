@@ -13,7 +13,7 @@ const { render, esc, itemTip, senderName } = require('./chathtml')
 const { suggest } = require('./complete')
 const packs = require('./pack')
 const { norm, finalKick, retryDelay, autopilot } = require('./auto')
-const { openJournal, summarize, absences, lastSession, countItems, BEAT } = require('./activity')
+const { openJournal, summarize, absences, lastSession, countItems, readSidebar, BEAT } = require('./activity')
 const { watchScene } = require('./scene')
 const { countMobs } = require('./mobs')
 const { isLocal } = require('./lan')
@@ -232,18 +232,38 @@ const note = e => { const s = profile?.id ?? store.last; if (s) journal.add({ s,
 let lastState = null, gameSince = 0, cutReason = null, inventoryDirty = false, lastLevel = null
 // Au lobby, la barre rapide contient la boussole du serveur (elle a un nom, pas une boussole normale)
 const atLobby = () => bot.inventory.slots.slice(36, 45).some(it => it?.name === 'compass' && it.customName != null)
+const sidebarText = html => html.replace(/<[^>]*>/g, '') // le texte tel que la page l'affiche
+function sidebar () {
+  const sb = bot.scoreboard.sidebar
+  return readSidebar(sb ? sb.items.map(i => sidebarText(`${msgHTML(i.displayName)} | ${scoreHTML(sb.name, i.name, i.value)}`)) : [])
+}
+// Solde de tickets AFK, écrit au même rythme que le reste, et juste avant une baisse pour ne perdre aucun gain
+let ticketsSeen = null, ticketsNoted = null // { server, v }
+function noteTickets () {
+  if (!ticketsSeen || (ticketsNoted?.server === ticketsSeen.server && ticketsNoted.v === ticketsSeen.v)) return
+  journal.add({ s: ticketsSeen.server, k: 'tickets', v: ticketsSeen.v })
+  ticketsNoted = ticketsSeen
+}
+function readTickets () {
+  const v = sidebar().tickets
+  if (!v) return // ligne absente hors de la zone, ou 0 le temps que le serveur charge le solde
+  if (ticketsSeen && (ticketsSeen.server !== profile.id || v < ticketsSeen.v)) noteTickets()
+  ticketsSeen = { server: profile.id, v }
+}
 function currentState () {
-  if (status === 'connecté' && bot?.entity) return atLobby() ? 'lobby' : 'jeu'
+  if (status === 'connecté' && bot?.entity) return atLobby() ? 'lobby' : sidebar().zone ? 'afk' : 'jeu'
   return byUser ? 'arret' : 'coupe'
 }
 function noteState (beat = false) {
   if (!(profile?.id ?? store.last)) return
   const v = currentState()
   if (v !== lastState || beat) note({ k: 'state', v })
-  if (v !== lastState) gameSince = v === 'jeu' ? Date.now() : 0
+  const inGame = v === 'jeu' || v === 'afk'
+  if (inGame !== (lastState === 'jeu' || lastState === 'afk')) gameSince = inGame ? Date.now() : 0
   lastState = v
   // en jeu depuis 15 s : l'inventaire et le niveau du monde sont arrivés, ce ne sont plus ceux du lobby
-  if (v !== 'jeu' || Date.now() - gameSince < 15000) return
+  if (!inGame || Date.now() - gameSince < 15000) return
+  readTickets()
   if (bot.experience?.level != null && bot.experience.level !== lastLevel) note({ k: 'level', v: lastLevel = bot.experience.level })
   if (beat && inventoryDirty) {
     inventoryDirty = false
@@ -254,6 +274,7 @@ const itemLabel = item => { try { return item.customName != null ? require('pris
 // Mobs des spawners comptés depuis le dernier relevé
 let mobs = null // { server, take, around }
 function noteMobs () {
+  noteTickets()
   const v = mobs?.take()
   if (v) journal.add({ s: mobs.server, k: 'mobs', v })
 }

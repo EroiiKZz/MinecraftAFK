@@ -26,9 +26,11 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
 
 - **Vues** : Direct (chat, inventaire, joueurs), Activité, Vue 3D et Serveurs, en haut de la page. Sur téléphone, elles passent en bas
   de l'écran, avec le sac et les joueurs à part. Le bouton « Inventaire » du chat masque l'inventaire ; un menu ouvert le fait revenir.
-- **Activité** : ce qui s'est passé sur 24 h (par défaut), 7 ou 30 jours, depuis la dernière connexion ou pendant ta dernière absence : temps connecté, frise de la connexion,
-  coupures et leur raison, mentions, niveaux et différence d'inventaire entre le début et la fin.
+- **Activité** : ce qui s'est passé sur 24 h (par défaut), 7 ou 30 jours, depuis la dernière connexion ou pendant ta dernière absence : temps connecté,
+  heures en Zone AFK, tickets AFK gagnés, frise de la connexion, coupures et leur raison, niveaux et différence d'inventaire entre le début et la fin.
   Une absence commence quand la page est fermée, cachée ou sans activité depuis 5 min, et compte à partir de 10 min.
+  Les tickets sont lus dans le tableau de droite de la Zone AFK (« Tickets 5763 ») : les hausses du solde s'additionnent, un achat à la boutique
+  n'enlève rien aux gains. L'onglet « Mentions » montre à part les messages qui parlent de toi.
   « Au lobby » veut dire que la boussole du serveur est dans la barre rapide. Le journal reste sur ton PC (`activity.jsonl`, 30 jours, jamais envoyé sur git).
 - **Loots des mobs** (dans Activité) : le rythme de chaque loot par 15 min, par heure ou par jour, son total, et un graphique du même pas.
   Clique sur un item pour ne voir que lui. Le rythme est une moyenne sur le temps de farm, c'est-à-dire en jeu avec des mobs de spawners

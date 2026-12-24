@@ -1,6 +1,6 @@
 /* global $, el, headEl, send, itemIcon, FULL */
 // Vue « Activité » : bilan d'une période et frise de la connexion. Les calculs sont dans activity.js, côté serveur.
-const STATES = { jeu: 'En jeu', lobby: 'Au lobby', coupe: 'Coupé', arret: 'Déconnecté par toi', ferme: 'Pas de relevé' }
+const STATES = { jeu: 'En jeu', afk: 'Zone AFK', lobby: 'Au lobby', coupe: 'Coupé', arret: 'Déconnecté par toi', ferme: 'Pas de relevé' }
 const WHEN = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 let range = 'day'
 const NUM = new Intl.NumberFormat('fr-FR')
@@ -21,11 +21,27 @@ for (const b of $('ranges').children) b.onclick = () => { setRange(localStorage.
 if ([...$('ranges').children].some(b => b.dataset.range === localStorage.actRange)) setRange(localStorage.actRange)
 setInterval(() => { if (document.body.dataset.view === 'activite' && !document.hidden) askActivity() }, 60000)
 
+// Les messages du chat ont leur onglet : ils ne s'intercalent pas entre les stats
+let tab = 'stats'
+for (const b of $('actTabs').children) {
+  b.onclick = () => {
+    tab = b.dataset.tab
+    for (const o of $('actTabs').children) o.setAttribute('aria-pressed', o === b)
+    showTab()
+  }
+}
+function showTab () {
+  const known = $('actEmpty').hidden
+  $('actBody').hidden = !known || tab !== 'stats'
+  $('actMentions').hidden = !known || tab !== 'mentions'
+}
+
 function renderActivity (s) {
   if (s.range !== range) return
   const known = !s.empty && s.segments.some(x => x.state !== 'ferme')
-  $('actBody').hidden = !known
   $('actEmpty').hidden = known
+  showTab()
+  $('actTabs').lastElementChild.textContent = s.mentions ? `Mentions (${NUM.format(s.mentions)})` : 'Mentions'
   if (!known) {
     $('actEmpty').textContent = s.empty && s.range === 'session'
       ? 'Aucune connexion enregistrée pour ce serveur.'
@@ -34,17 +50,18 @@ function renderActivity (s) {
       : 'Rien d’enregistré pour ce serveur sur cette période.'
     return
   }
-  const online = (s.time.jeu ?? 0) + (s.time.lobby ?? 0)
+  const online = (s.time.jeu ?? 0) + (s.time.afk ?? 0) + (s.time.lobby ?? 0)
   const gained = s.level ? s.level[1] - s.level[0] : 0
   const dead = s.mobs.reduce((n, m) => n + m.dead, 0)
   $('actStats').replaceChildren(...[
-    ['Mobs tués', NUM.format(dead)],
-    ['Temps de farm', s.farm ? duration(s.farm) : '–'],
     ['Temps connecté', duration(online)],
-    ['Coupures', s.cuts, s.cuts > 0],
-    ['Mentions', s.mentions],
-    ['Niveaux', !s.level ? '–' : gained > 0 ? '+' + gained : String(gained).replace('-', '−')]
-  ].map(([dt, dd, low]) => el('div', {}, el('dt', { textContent: dt }), el('dd', { textContent: dd, className: low ? 'low' : '' }))))
+    ['Zone AFK', s.time.afk ? duration(s.time.afk) : '–'],
+    ['Tickets AFK', !s.tickets ? '–' : '+' + NUM.format(s.tickets.won), s.tickets && `solde ${NUM.format(s.tickets.balance)}${s.tickets.spent ? `, ${NUM.format(s.tickets.spent)} dépensés` : ''}`],
+    ['Temps de farm', s.farm ? duration(s.farm) : '–'],
+    ['Mobs tués', NUM.format(dead)],
+    ['Niveaux', !s.level ? '–' : gained > 0 ? '+' + gained : String(gained).replace('-', '−')],
+    ['Coupures', s.cuts, null, s.cuts > 0]
+  ].map(([dt, dd, more, low]) => el('div', {}, el('dt', { textContent: dt }), el('dd', { textContent: dd, className: low ? 'low' : '' }), ...(more ? [el('small', { textContent: more })] : []))))
 
   const total = s.to - s.from
   $('line').replaceChildren(...s.segments.map(x => {
@@ -56,9 +73,11 @@ function renderActivity (s) {
   $('legend').replaceChildren(...Object.keys(STATES).filter(k => s.time[k]).map(k =>
     el('li', {}, el('i', { className: 'st-' + k }), STATES[k], el('span', { textContent: duration(s.time[k]) }))))
 
-  $('events').replaceChildren(...(s.events.length ? s.events.map(e =>
-    el('div', { className: 'ev ' + e.k }, el('time', { textContent: WHEN.format(e.t), title: FULL.format(e.t) }), el('b', { textContent: e.k === 'cut' ? 'Coupure' : 'Mention' }), el('span', { textContent: e.text })))
-    : [el('p', { className: 'empty', textContent: 'Ni coupure ni mention.' })]))
+  const line = (e, icon) => el('div', { className: 'ev' }, el('time', { textContent: WHEN.format(e.t), title: FULL.format(e.t) }), ...icon, el('span', { textContent: e.text }))
+  const none = textContent => [el('p', { className: 'empty', textContent })]
+  $('events').replaceChildren(...(s.cutList.length ? s.cutList.map(e => line(e, [])) : none('Aucune coupure.')))
+  $('actMentions').replaceChildren(...(s.mentionList.length ? s.mentionList.map(e => line(e, [e.head ? headEl(e.head.name, e.head.skin, 'button') : el('i')])) : none('Personne n’a parlé de toi sur cette période.')),
+    ...(s.mentions > s.mentionList.length ? [el('p', { className: 'hint', textContent: `Les ${s.mentionList.length} plus récentes. La recherche du chat retrouve les autres.` })] : []))
   shown = s
   renderLoots()
   renderMobs(s.mobs, s.around)
@@ -221,7 +240,8 @@ function showWelcome (s) {
   const gained = s.items.filter(i => i.count > 0).reduce((n, i) => n + i.count, 0)
   const spawned = s.mobs.reduce((n, m) => n + m.spawned, 0)
   $('welcomeText').textContent = `(${duration(s.to - s.from)}) : ` + [
-    `${duration((s.time.jeu ?? 0) + (s.time.lobby ?? 0))} connecté`,
+    `${duration((s.time.jeu ?? 0) + (s.time.afk ?? 0) + (s.time.lobby ?? 0))} connecté`,
+    s.tickets?.won && `${NUM.format(s.tickets.won)} ticket${s.tickets.won > 1 ? 's' : ''} AFK`,
     s.cuts ? plural(s.cuts, 'coupure') : 'aucune coupure',
     s.mentions && plural(s.mentions, 'mention'),
     gained && `${plural(gained, 'item')} en plus`,

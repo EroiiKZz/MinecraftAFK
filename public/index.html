@@ -106,6 +106,10 @@
 <section id="activite" class="view" aria-label="Activité">
   <div class="bar" id="actHead">
     <h2 id="actTitle">Activité</h2>
+    <div id="actTabs" class="seg" role="group" aria-label="Contenu">
+      <button type="button" data-tab="stats" aria-pressed="true">Stats</button>
+      <button type="button" data-tab="mentions" aria-pressed="false">Mentions</button>
+    </div>
     <div id="ranges" class="seg" role="group" aria-label="Période">
       <button type="button" data-range="day" aria-pressed="true">24 h</button>
       <button type="button" data-range="week" aria-pressed="false">7 jours</button>
@@ -115,6 +119,7 @@
     </div>
   </div>
   <p id="actEmpty" class="empty" hidden></p>
+  <div id="actMentions" class="card" hidden></div>
   <div id="actBody" hidden>
     <dl id="actStats"></dl>
     <div class="card" id="lootCard">
@@ -148,7 +153,7 @@
       <p id="mobsEmpty" class="empty">Aucun mob de spawner vu sur cette période.</p>
     </div>
     <div class="cols">
-      <div class="card"><h3>Coupures et mentions</h3><div id="events"></div></div>
+      <div class="card"><h3>Coupures</h3><div id="events"></div></div>
       <div class="card"><h3>Inventaire</h3><div id="gains"></div></div>
     </div>
     <div class="card" id="lineCard">
