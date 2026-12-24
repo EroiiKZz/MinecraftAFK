@@ -14,7 +14,7 @@ const { suggest } = require('./complete')
 const packs = require('./pack')
 const { norm, finalKick, retryDelay, autopilot } = require('./auto')
 const { openJournal, summarize, absences, lastSession, countItems, readSidebar, BEAT } = require('./activity')
-const { watchScene } = require('./scene')
+const { watchScene, RADIUS, RADII } = require('./scene')
 const { countMobs } = require('./mobs')
 const { isLocal } = require('./lan')
 const { openChat, fromLogs } = require('./chatlog')
@@ -553,9 +553,9 @@ async function connect (id, again = false) {
   const b = bot = mineflayer.createBot({ ...target, username: p.username, auth: 'offline' })
   cutReason = null
   scene = watchScene(b, {
-    watching: () => bot === b && viewers().length > 0,
+    radii: () => bot === b ? viewers().map(ws => ws.view3d) : [],
     skins: () => Object.fromEntries(Object.values(b.players).map(p => [p.username, { skin: skinOf(p) ?? undefined, slim: p.skinData?.model === 'slim' || undefined }])),
-    emit: m => viewers().forEach(ws => send(ws, m))
+    emit: (radius, m) => viewers().forEach(ws => { if (ws.view3d === radius) send(ws, m) })
   })
   noteMobs() // ceux de la connexion précédente
   mobs = { server: p.id, ...countMobs(b, { active: () => bot === b && currentState() === 'jeu' }) }
@@ -682,8 +682,8 @@ wss.on('connection', ws => {
     if (m.type === 'older') return send(ws, { type: 'older', lines: chat.before(Number(m.before), PAGE) })
     if (m.type === 'activity') return send(ws, { type: 'activity', summary: activity(m.range, m.id) })
     if (m.type === 'view3d') {
-      ws.view3d = !!m.on
-      if (m.on && status === 'connecté') scene?.refresh()
+      ws.view3d = m.on ? (RADII.includes(m.radius) ? m.radius : RADIUS) : null // distance choisie sur cette page
+      if (m.on && status === 'connecté') scene?.refresh(ws.view3d)
       return
     }
     if (m.type === 'search') {

@@ -5,18 +5,27 @@ const ASSETS = 'https://assets.mcasset.cloud/26.4/assets/minecraft/'
 const SIZE = 64
 const short = id => String(id).replace(/^minecraft:/, '')
 
-const memo = (fn, cache = {}) => key => (cache[key] ??= fn(key))
-const getJSON = memo(async path => {
-  const r = await fetch(`${ASSETS}${path}.json`)
-  if (!r.ok) throw new Error(`${path} : ${r.status}`)
-  return r.json()
-})
+// Un fichier absent (404) le reste ; une panne de réseau n'est pas retenue, le prochain appel réessaie
+const memo = (fn, cache = {}) => key => (cache[key] ??= fn(key).catch(e => { if (e.network) delete cache[key]; throw e }))
+// Trois essais de 10 s au plus : une requête perdue ne bloque rien
+async function download (url) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(10000) })
+      if (r.status === 404) throw Object.assign(new Error(`${url} : ${r.status}`), { missing: true })
+      if (!r.ok) throw new Error(`${url} : ${r.status}`)
+      return await r.blob()
+    } catch (e) {
+      if (e.missing) throw e
+      if (i === 2) throw Object.assign(new Error(`${url} : ${e.message}`), { network: true })
+      await new Promise(resolve => setTimeout(resolve, 1000 * (i + 1)))
+    }
+  }
+}
+const getJSON = memo(async path => JSON.parse(await (await download(`${ASSETS}${path}.json`)).text()))
 // Texture -> pixels ; une texture animée est une colonne d'images, on garde la première
 const getTexture = memo(async src => {
-  const img = new Image()
-  img.crossOrigin = 'anonymous' // sinon le navigateur interdit de lire les pixels
-  img.src = /^https?:/.test(src) ? src : `${ASSETS}textures/${short(src)}.png`
-  await img.decode()
+  const img = await createImageBitmap(await download(/^https?:/.test(src) ? src : `${ASSETS}textures/${short(src)}.png`))
   const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height })
   const g = c.getContext('2d', { willReadFrequently: true })
   g.drawImage(img, 0, 0)
@@ -245,5 +254,5 @@ const icons = {}
 // eslint-disable-next-line no-unused-vars
 function itemIcon (item) {
   const key = [item.name, item.color, item.skin].join('|')
-  return (icons[key] ??= renderIcon(item).catch(e => { console.warn(`Icône ${item.name} : ${e.message}`); return null }))
+  return (icons[key] ??= renderIcon(item).catch(e => { console.warn(`Icône ${item.name} : ${e.message}`); if (e.network) delete icons[key]; return null }))
 }

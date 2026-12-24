@@ -43,9 +43,11 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
   l'étend aux morts plus lointaines, d'où le « ≈ ». Un loot envoyé droit dans un coffre par un plugin ne se voit pas.
   Le bot ne voit que les mobs que le serveur lui envoie, donc proches de lui, pas ceux de tous les chunks chargés. Si un plugin
   empile les mobs (« Zombie x12 »), une pile compte pour un.
-- **Vue 3D** : le bot, les joueurs et les blocs dans un rayon de 20 blocs, avec les textures du jeu. Glisse pour tourner, molette pour zoomer.
+- **Vue 3D** : le bot, les joueurs et les blocs autour de lui, avec les textures du jeu. Glisse pour tourner, molette pour zoomer.
+  La liste en haut de la vue règle la distance, de 1 à 6 chunks (gardée dans le navigateur). 1 chunk est le plus léger. Le bot ne peut pas voir
+  plus loin que ce que le serveur envoie ; la page le dit quand c'est le cas. Dans une salle fermée, la caméra s'arrête devant les murs, comme en F5.
   Sous un toit, le plafond est retiré pour voir l'intérieur. Elle reste légère : rien n'est calculé quand elle est fermée,
-  l'image n'est redessinée que si quelque chose bouge, et les blocs sont relus toutes les 3 s au plus. Les mobs sont de simples volumes.
+  l'image n'est redessinée que si quelque chose bouge, et les blocs sont relus toutes les 3 s au plus (14 s à 6 chunks). Les mobs sont de simples volumes.
   Les joueurs portent le skin envoyé par le serveur, avec la deuxième couche (cheveux, veste, manches…) en relief ; sans skin, c'est Steve.
   Le chat est à côté (en dessous sur téléphone), avec la saisie et les filtres. Le bouton « Chat » le masque, `T` ou `/` le rouvre.
 - **Chat** : tape un message ou une commande (`/warp afk`…), Entrée. Flèche haut = commandes précédentes.

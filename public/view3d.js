@@ -7,33 +7,43 @@ const View3D = (() => {
   const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
   const canvas = $('gl')
   let gl, program, loc, atlasTex, shown = false, connected = false, queued = false
-  let scene = null, list = [], solid = null, glass = null, cut = false, building = 0
-  let yaw = 0.7, pitch = 0.6, dist = 16, target = [0, 0, 0], view = null
+  let scene = null, list = [], solid = null, glass = null, cut = false, buildTimer = null, ask = () => {}
+  let yaw = 0.7, pitch = 0.6, dist = 16, away = 16, // away : distance réelle, plus courte que dist devant un mur
+    target = [0, 0, 0], view = null
 
   /* ---------- Textures : toutes dans une seule image, 64 x 64 cases de 16 pixels ---------- */
   const ATLAS = 1024, CELL = 16
   const atlas = Object.assign(document.createElement('canvas'), { width: ATLAS, height: ATLAS })
   const pen = atlas.getContext('2d', { willReadFrequently: true })
   const places = new Map()
-  let row = 0, column = 0, rowHeight = 0, atlasDirty = false
-  // -> { x, y, w, h, clear } dans l'atlas ; clear : la texture a des pixels translucides
+  const shelves = new Map() // hauteur -> rangée en cours : les grandes textures (coffres) ne gaspillent pas les rangées des petites
+  let nextRow = 0, atlasDirty = false
+  // -> { x, y, w, h, W, H, clear } dans l'atlas ; clear : la texture a des pixels translucides
   function place (src) {
     if (!places.has(src)) {
       places.set(src, getTexture(src).then(t => {
-        if (column + t.w > ATLAS) { row += rowHeight; column = rowHeight = 0 }
-        if (row + t.h > ATLAS) throw new Error('atlas plein')
-        const spot = { x: column, y: row, w: t.w, h: t.h, clear: false }
-        const image = new ImageData(t.w, t.h)
-        image.data.set(t.data.subarray(0, t.w * t.h * 4))
+        const w = Math.ceil(t.w / CELL) * CELL, h = Math.ceil(t.h / CELL) * CELL
+        let shelf = shelves.get(h)
+        if (!shelf || shelf.x + w > ATLAS) {
+          if (nextRow + h > ATLAS) throw new Error('atlas plein')
+          shelves.set(h, shelf = { x: 0, y: nextRow })
+          nextRow += h
+        }
+        const spot = { x: shelf.x, y: shelf.y, w: t.w, h: t.h, W: ATLAS, H: ATLAS, clear: false }
+        const image = pixels(t)
         for (let i = 3; i < image.data.length; i += 4) if (image.data[i] > 25 && image.data[i] < 230) { spot.clear = true; break }
-        pen.putImageData(image, column, row)
-        column += Math.ceil(t.w / CELL) * CELL
-        rowHeight = Math.max(rowHeight, Math.ceil(t.h / CELL) * CELL)
+        pen.putImageData(image, spot.x, spot.y)
+        shelf.x += w
         atlasDirty = true
         return spot
-      }).catch(() => null))
+      }).catch(e => { if (e.network) places.delete(src); throw e }))
     }
     return places.get(src)
+  }
+  function pixels (t) {
+    const image = new ImageData(t.w, t.h)
+    image.data.set(t.data.subarray(0, t.w * t.h * 4))
+    return image
   }
 
   /* ---------- Bloc -> faces ---------- */
@@ -88,42 +98,74 @@ const View3D = (() => {
     }
     return -1
   }
-  const ready = new Map() // un bloc déjà vu n'est pas recalculé
+  // Bloc -> ses faces prêtes à copier. null : en cours de chargement, la vue s'affiche sans lui en attendant
+  const ready = new Map()
+  let retryAt = 0
   function prepare (b) {
     const key = b.name + JSON.stringify(b.props)
     if (!ready.has(key)) {
-      ready.set(key, blockQuads(b).catch(() => []).then(async quads => (await Promise.all(quads.map(async q => ({ ...q, side: side(q.pts), spot: await place(q.tex) })))).filter(q => q.spot)))
+      ready.set(key, null)
+      blockQuads(b).then(quads => Promise.all(quads.map(async q => {
+        const spot = await place(q.tex).catch(e => { if (e.network) throw e; return null })
+        return spot && { ...compile({ ...q, spot }, b.name === 'water' ? 0.75 : 1), side: side(q.pts), clear: spot.clear }
+      }))).then(faces => ready.set(key, faces.filter(Boolean)), e => {
+        if (!e.network) return ready.set(key, []) // bloc sans modèle
+        ready.delete(key) // réseau : on réessaie dans 5 s
+        retryAt = Date.now() + 5000
+        setTimeout(rebuild, 5100)
+      }).then(rebuild)
     }
     return ready.get(key)
   }
 
-  /* ---------- Géométrie : 6 sommets par face, 9 nombres par sommet (position, texture, couleur, opacité) ---------- */
-  const ORDER = [0, 3, 2, 0, 2, 1]
-  function pushQuad (out, q, x, y, z, alpha = 1) {
-    const { spot } = q
-    const r = (q.tint >> 16 & 255) / 255 * q.shade, g = (q.tint >> 8 & 255) / 255 * q.shade, b = (q.tint & 255) / 255 * q.shade
-    // à peine rentré dans la case : la texture voisine de l'atlas ne bave pas
-    const mu = (q.uv[0][0] + q.uv[2][0]) / 2, mv = (q.uv[0][1] + q.uv[2][1]) / 2
-    for (const i of ORDER) {
-      const p = q.pts[i], u = q.uv[i][0] + (mu - q.uv[i][0]) * 0.004, v = q.uv[i][1] + (mv - q.uv[i][1]) * 0.004
-      out.push(x + p[0] / 16, y + p[1] / 16, z + p[2] / 16, (spot.x + u / q.size[0] * spot.w) / ATLAS, (spot.y + v / q.size[1] * spot.h) / ATLAS, r, g, b, alpha)
+  /* ---------- Géométrie : 4 sommets de 20 octets par face (position, texture, couleur) ---------- */
+  const STRIDE = 20
+  function compile (q, alpha = 1) {
+    const { spot } = q, byte = n => Math.round(Math.min(1, n) * 255)
+    const inset = (n, a, b) => n + Math.sign((a + b) / 2 - n) * 0.03 // au ras du bord, le pixel lu serait parfois celui d'à côté
+    const uv = q.uv.map(([u, v]) => [inset(u, q.uv[0][0], q.uv[2][0]), inset(v, q.uv[0][1], q.uv[2][1])]).flatMap(([u, v]) => [(spot.x + u / q.size[0] * spot.w) / spot.W * 65535, (spot.y + v / q.size[1] * spot.h) / spot.H * 65535])
+    return {
+      pos: Float32Array.from(q.pts.flat(), c => c / 16),
+      uv: Uint16Array.from(uv, n => Math.max(0, Math.min(65535, Math.round(n)))),
+      color: (byte((q.tint & 255) / 255 * q.shade) << 16 | byte((q.tint >> 8 & 255) / 255 * q.shade) << 8 | byte((q.tint >> 16 & 255) / 255 * q.shade) | byte(alpha) << 24) >>> 0
     }
   }
-  async function build () {
-    const mine = ++building, s = scene
-    const shapes = await Promise.all(s.palette.map(prepare))
-    if (mine !== building) return // un relevé plus récent est arrivé
-    const opaque = [], clear = []
-    for (let i = 0; i < s.blocks.length; i += 5) {
-      const [x, y, z, p, faces] = s.blocks.slice(i, i + 5)
-      for (const q of shapes[p]) {
-        if (q.side >= 0 && !(faces >> q.side & 1)) continue
-        pushQuad(q.spot.clear ? clear : opaque, q, x, y, z, s.palette[p].name === 'water' ? 0.75 : 1)
+  function sheet (count) {
+    const data = new ArrayBuffer(count * 4 * STRIDE), floats = new Float32Array(data), shorts = new Uint16Array(data), ints = new Uint32Array(data)
+    let n = 0 // en mots de 4 octets
+    return {
+      data,
+      count,
+      add ({ pos, uv, color }, x, y, z) {
+        for (let i = 0; i < 4; i++, n += 5) {
+          floats[n] = pos[i * 3] + x; floats[n + 1] = pos[i * 3 + 1] + y; floats[n + 2] = pos[i * 3 + 2] + z
+          shorts[n * 2 + 6] = uv[i * 2]; shorts[n * 2 + 7] = uv[i * 2 + 1]
+          ints[n + 4] = color
+        }
       }
     }
-    solid = upload(solid, opaque)
-    glass = upload(glass, clear)
-    $('glEmpty').hidden = true
+  }
+  // Regroupe les arrivées : pendant le premier chargement, la vue se complète au fil des textures
+  function rebuild () {
+    if (!buildTimer) buildTimer = setTimeout(() => { buildTimer = null; build() }, 250)
+  }
+  function build () {
+    if (!scene || !gl) return
+    const s = scene, b = s.blocks, shapes = s.palette.map(p => Date.now() < retryAt && !ready.has(p.name + JSON.stringify(p.props)) ? null : prepare(p))
+    const each = fn => {
+      for (let i = 0; i < b.length; i += 6) {
+        const faces = shapes[b[i + 4] | b[i + 5] << 8]
+        if (faces) for (const f of faces) if (f.side < 0 || b[i + 3] >> f.side & 1) fn(f, b[i], b[i + 1], b[i + 2])
+      }
+    }
+    let opaque = 0, clear = 0
+    each(f => { if (f.clear) clear++; else opaque++ })
+    const sheets = [sheet(opaque), sheet(clear)]
+    each((f, x, y, z) => sheets[f.clear ? 1 : 0].add(f, x, y, z))
+    solid = upload(solid, sheets[0])
+    glass = upload(glass, sheets[1])
+    if (opaque + clear) $('glEmpty').hidden = true
+    else message(shapes.includes(null) ? 'Chargement des textures…' : 'Aucun bloc autour du bot.')
     redraw()
   }
 
@@ -171,10 +213,15 @@ const View3D = (() => {
     })
     return h === 32 && full ? [] : quads // vieux skin sans transparence : le jeu ignore ce chapeau plein
   }
+  // Chaque skin a sa propre texture, libérée avec lui : des centaines de joueurs croisés ne remplissent pas l'atlas des blocs
   async function playerQuads (skin, slim) {
-    const spot = await place(skin)
-    if (!spot) return skin === STEVE ? [] : playerQuads(STEVE, false) // skin introuvable
-    const t = await getTexture(skin), old = spot.h * 2 === spot.w
+    let t
+    try { t = await getTexture(skin) } catch (e) {
+      if (skin === STEVE) throw e
+      const steve = await playerQuads(STEVE, false)
+      return e.network ? Object.assign(steve, { again: true }) : steve // skin introuvable, ou à redemander
+    }
+    const spot = { x: 0, y: 0, w: t.w, h: t.h, W: t.w, H: t.h, image: t }, old = spot.h * 2 === spot.w
     // skin haute définition : le relief suit la grille de 64, un pixel sur deux ou plus
     const step = spot.w / 64, small = step === 1 ? t : { stride: 64, data: Uint8Array.from({ length: 64 * spot.h / step * 4 }, (_, i) => t.data[(Math.floor((i >> 2) / 64) * t.stride + (i >> 2) % 64) * step * 4 + (i & 3)]) }
     const h = old ? 32 : 64
@@ -184,7 +231,7 @@ const View3D = (() => {
   }
   async function mobQuads (w, h) {
     const spot = await place('block/white_concrete')
-    return !spot ? [] : box('', [1, 1], [-w * 8, 0, -w * 8], [w * 16, h * 16, w * 16], [0, 0], { tint: 0x6FA8A0 }).map(q => ({ ...q, spot, uv: [[0, 0], [1, 0], [1, 1], [0, 1]] }))
+    return box('', [1, 1], [-w * 8, 0, -w * 8], [w * 16, h * 16, w * 16], [0, 0], { tint: 0x6FA8A0 }).map(q => ({ ...q, spot, uv: [[0, 0], [1, 0], [1, 1], [0, 1]] }))
   }
   const shapes = new Map() // apparence -> { mesh } une fois prête
   const lookOf = e => e.player ? `${e.skin ?? STEVE}|${e.slim ?? ''}` : `${e.w}|${e.h}`
@@ -195,20 +242,22 @@ const View3D = (() => {
       shapes.set(key, shape)
       ;(e.player ? playerQuads(e.skin ?? STEVE, e.slim) : mobQuads(e.w, e.h)).then(quads => {
         if (shapes.get(key) !== shape) return
-        const out = []
-        for (const q of quads) pushQuad(out, q, 0, 0, 0)
+        const out = sheet(quads.length)
+        for (const q of quads) out.add(compile(q), 0, 0, 0)
         shape.mesh = upload(null, out)
+        if (shape.mesh && quads[0]?.spot.image) shape.mesh.texture = texture(pixels(quads[0].spot.image))
         redraw()
-      }).catch(() => {})
+        if (quads.again) throw new Error('réseau')
+      }).catch(() => setTimeout(() => { if (shapes.get(key) === shape) { free(shape.mesh); shapes.delete(key); redraw() } }, 15000)) // nouvel essai
     }
     return shapes.get(key)
   }
   function moveEntities () {
-    if (!scene) return
+    if (!scene || !gl) return
     // ceux qui sont partis libèrent la carte graphique ; on en garde quelques-uns, ils reviennent souvent
     if (shapes.size > 80) {
       const used = new Set(list.map(lookOf))
-      for (const [key, shape] of shapes) if (!used.has(key)) { if (shape.mesh) gl.deleteBuffer(shape.mesh.buffer); shapes.delete(key) }
+      for (const [key, shape] of shapes) if (!used.has(key)) { free(shape.mesh); shapes.delete(key) }
     }
     const me = list.find(e => e.me)
     if (me) target = me.at.map((c, k) => c - scene.origin[k] + (k === 1 ? 1 : 0))
@@ -227,10 +276,17 @@ const View3D = (() => {
   }
 
   /* ---------- WebGL ---------- */
-  const VERTEX = 'attribute vec3 p;attribute vec2 t;attribute vec4 c;uniform mat4 m;uniform mat4 o;varying vec2 u;varying vec4 k;varying float h;void main(){vec4 w=o*vec4(p,1.);gl_Position=m*w;u=t;k=c;h=w.y;}'
-  const FRAGMENT = 'precision mediump float;uniform sampler2D a;uniform float cut;uniform float low;varying vec2 u;varying vec4 k;varying float h;void main(){if(h>cut)discard;vec4 x=texture2D(a,u);if(x.a<low)discard;gl_FragColor=vec4(x.rgb*k.rgb,x.a*k.a);}'
+  // « centroid » : au bord d'une face, l'anticrénelage ne lit pas la texture voisine de l'atlas
+  const VERTEX = `#version 300 es
+in vec3 p; in vec2 t; in vec4 c; uniform mat4 m; uniform mat4 o; centroid out vec2 u; out vec4 k; out float h;
+void main() { vec4 w = o * vec4(p, 1.); gl_Position = m * w; u = t; k = c; h = w.y; }`
+  const FRAGMENT = `#version 300 es
+precision highp float; uniform sampler2D a; uniform float cut; uniform float low; centroid in vec2 u; in vec4 k; in float h; out vec4 color;
+void main() { if (h > cut) discard; vec4 x = texture(a, u); if (x.a < low) discard; color = vec4(x.rgb * k.rgb, x.a * k.a); }`
+  let indices, indexed = 0
   function init () {
-    gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: true, powerPreference: 'low-power' })
+    gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: true, powerPreference: 'low-power' })
+    if (gl?.isContextLost()) gl = null // rendue par « webglcontextrestored »
     if (!gl) return false
     program = gl.createProgram()
     for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
@@ -239,43 +295,87 @@ const View3D = (() => {
       gl.compileShader(s)
       gl.attachShader(program, s)
     }
+    ['p', 't', 'c'].forEach((name, i) => gl.bindAttribLocation(program, i, name))
     gl.linkProgram(program)
     gl.useProgram(program)
     loc = Object.fromEntries(['m', 'o', 'cut', 'low'].map(n => [n, gl.getUniformLocation(program, n)]))
-    atlasTex = gl.createTexture()
-    gl.bindTexture(gl.TEXTURE_2D, atlasTex)
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
+    atlasTex = texture()
+    indices = gl.createBuffer()
+    indexed = 0
     gl.enable(gl.DEPTH_TEST)
     gl.enable(gl.CULL_FACE) // une face vue de dos disparaît : on voit l'intérieur des pièces fermées
     gl.enable(gl.BLEND)
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    for (let i = 0; i < 3; i++) gl.enableVertexAttribArray(i)
     atlasDirty = true
     return true
   }
-  function upload (old, numbers) {
+  function texture (image) {
+    const t = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, t)
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
+    if (image) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+    return t
+  }
+  function free (mesh) {
+    if (!mesh || !gl) return
+    gl.deleteBuffer(mesh.buffer)
+    if (mesh.texture) gl.deleteTexture(mesh.texture)
+  }
+  function upload (old, { data, count }) {
     if (!gl) return null
     const mesh = old ?? { buffer: gl.createBuffer() }
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(numbers), gl.DYNAMIC_DRAW)
-    mesh.count = numbers.length / 9
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW)
+    mesh.count = count
+    if (count > indexed) { // les mêmes indices servent à toutes les formes : deux triangles par face
+      indexed = Math.max(count, indexed * 2, 1024)
+      const list = new Uint32Array(indexed * 6)
+      for (let i = 0; i < indexed; i++) list.set([i * 4, i * 4 + 3, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 1], i * 6)
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices)
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, list, gl.STATIC_DRAW)
+    }
     return mesh
   }
   function drawMesh (mesh) {
     if (!mesh?.count) return
+    gl.bindTexture(gl.TEXTURE_2D, mesh.texture ?? atlasTex)
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer)
-    for (const [name, size, offset] of [['p', 3, 0], ['t', 2, 12], ['c', 4, 20]]) {
-      const a = gl.getAttribLocation(program, name)
-      gl.enableVertexAttribArray(a)
-      gl.vertexAttribPointer(a, size, gl.FLOAT, false, 36, offset)
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE, 0)
+    gl.vertexAttribPointer(1, 2, gl.UNSIGNED_SHORT, true, STRIDE, 12)
+    gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, STRIDE, 16)
+    gl.drawElements(gl.TRIANGLES, mesh.count * 6, gl.UNSIGNED_INT, 0)
+  }
+  // Comme en F5 : la caméra s'arrête devant le mur qui cacherait le bot.
+  // Un mur vu de dos ne compte pas, il n'est pas dessiné : une pièce fermée se regarde toujours de l'extérieur.
+  function freeDistance (back) {
+    const { walls, W, H } = scene, roof = cut && scene.roof != null ? scene.roof : Infinity
+    const wallAt = ([x, y, z]) => x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < W ? walls[(y * W + z) * W + x] : 0
+    const flat = Math.hypot(back[0], back[2]) || 1, side = [-back[2] / flat * 0.3, back[0] / flat * 0.3]
+    let best = dist
+    for (const k of [0, -1, 1]) { // au centre et un peu de chaque côté
+      const at = t => [target[0] + side[0] * k + back[0] * t, target[1] + back[1] * t, target[2] + side[1] * k + back[2] * t]
+      let cell = at(0).map(Math.floor), wall = wallAt(cell), entered = wall ? 0 : null // distance où le rayon est entré dans un mur
+      for (let t = 0.05; t < best + 0.5; t += 0.05) {
+        const p = at(t)
+        if (p[1] >= roof) break
+        const next = p.map(Math.floor)
+        if (next.every((n, i) => n === cell[i])) continue
+        if (wall && NORMALS.some((n, d) => wall >> d & 1 && n.some((v, i) => v && next[i] - cell[i] === v))) { best = entered - 0.3; break } // sorti par une face visible
+        cell = next
+        wall = wallAt(cell)
+        if (wall) entered ??= t
+      }
     }
-    gl.drawArrays(gl.TRIANGLES, 0, mesh.count)
+    return Math.max(1.2, Math.min(dist, best))
   }
   // projection x caméra, en colonnes
   function matrix (aspect) {
-    const f = 1 / Math.tan(0.45), near = 0.1, far = 200
+    const f = 1 / Math.tan(0.45), near = 0.1, far = 900
     const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw)
     const back = [sy * cp, sp, cy * cp], right = [cy, 0, -sy], up = [-sy * sp, cp, -cy * sp]
-    const eye = target.map((c, i) => c + back[i] * dist)
+    away = freeDistance(back)
+    const eye = target.map((c, i) => c + back[i] * away)
     const dot = v => -(v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2])
     const a = (far + near) / (near - far), b = 2 * far * near / (near - far)
     const m = new Float32Array(16)
@@ -295,7 +395,7 @@ const View3D = (() => {
     const ratio = Math.min(devicePixelRatio, 1.5), w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio)
     if (!w || !h) return
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
-    if (atlasDirty) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas); atlasDirty = false }
+    if (atlasDirty) { gl.bindTexture(gl.TEXTURE_2D, atlasTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas); atlasDirty = false }
     gl.viewport(0, 0, w, h)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
@@ -328,7 +428,7 @@ const View3D = (() => {
   function move (dx, dy, zoom = 1) {
     yaw -= dx
     pitch = Math.max(-0.2, Math.min(1.5, pitch + dy))
-    dist = Math.max(3, Math.min(45, dist * zoom))
+    if (zoom !== 1) dist = Math.max(3, Math.min(Math.max(45, (scene?.radius ?? 20) * 1.8), (zoom < 1 ? Math.min(dist, away) : dist) * zoom))
     redraw()
   }
   const fingers = new Map()
@@ -357,37 +457,61 @@ const View3D = (() => {
   }
   $('roof').onclick = () => setCut(!cut)
   new ResizeObserver(redraw).observe(canvas)
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); gl = null })
-  canvas.addEventListener('webglcontextrestored', () => { solid = glass = null; shapes.clear(); if (init() && scene) { build(); moveEntities() } })
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); gl = null; solid = glass = null; shapes.clear() })
+  canvas.addEventListener('webglcontextrestored', () => { if (init()) { build(); moveEntities() } })
 
-  const message = text => { $('glEmpty').hidden = false; $('glEmpty').textContent = text }
+  function message (text) { $('glEmpty').hidden = false; $('glEmpty').textContent = text }
   function clear () {
     scene = null
     list = []
-    building++
     $('labels').replaceChildren()
     $('roof').hidden = true
-    gl?.clear(gl.COLOR_BUFFER_BIT)
+    gl?.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     message(connected ? 'Chargement des blocs…' : 'La vue 3D s’affiche une fois connecté.')
   }
+  // Distance demandée, en blocs ; gardée dans ce navigateur
+  const range = $('range')
+  if ([...range.options].some(o => o.value === localStorage.range3d)) range.value = localStorage.range3d
+  range.onchange = () => { localStorage.range3d = range.value; ask() }
+  function showLimit () {
+    const chunks = scene?.chunks, wanted = Math.floor(range.value / 16)
+    $('rangeHint').textContent = chunks != null && chunks < wanted ? `Le serveur n’envoie que ${chunks} chunk${chunks > 1 ? 's' : ''} autour du bot.` : ''
+  }
   clear()
+  // Filet de sécurité : la vue est ouverte et rien n'est arrivé, on redemande
+  setInterval(() => { if (shown && connected && !scene && !document.hidden) ask() }, 5000)
   return {
+    radius: () => Number(range.value),
+    onAsk (fn) { ask = fn },
     show (on) {
       if (on === shown) return
       shown = on
-      if (on && !gl && !init()) return message('Ton navigateur ne gère pas WebGL, la vue 3D ne peut pas s’afficher.')
+      if (on && !gl) {
+        if (init()) { build(); moveEntities() } else if (!canvas.getContext('webgl2')) return message('Ton navigateur ne gère pas WebGL 2, la vue 3D ne peut pas s’afficher.')
+      }
       redraw()
     },
-    setConnected (on) { if (on !== connected) { connected = on; clear() } },
+    setConnected (on) {
+      if (on === connected) return
+      connected = on
+      if (!on || !scene) clear() // les blocs peuvent arriver juste avant l'état « connecté »
+    },
     setScene (s) {
-      if (!gl) return
+      if (s.waiting) return clear() // changement de monde : les blocs arrivent
       const hadRoof = scene && scene.roof != null
+      s.blocks = Uint8Array.from(atob(s.blocks), c => c.charCodeAt(0))
+      const [W, H] = s.size
+      s.W = W
+      s.H = H
+      s.walls = new Uint8Array(W * W * H) // faces visibles des blocs qui bouchent la vue
+      for (let i = 0, b = s.blocks; i < b.length; i += 6) if (s.palette[b[i + 4] | b[i + 5] << 8].wall) s.walls[(b[i + 1] * W + b[i + 2]) * W + b[i]] = b[i + 3] | 64
       scene = s
       $('roof').hidden = s.roof == null
       if (hadRoof !== (s.roof != null)) setCut(s.roof != null) // sous un plafond, on le retire d'office
+      showLimit()
       build()
       moveEntities()
     },
-    setEntities (l) { list = l; if (gl) moveEntities() }
+    setEntities (l) { list = l; moveEntities() }
   }
 })()

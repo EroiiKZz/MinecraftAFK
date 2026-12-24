@@ -162,17 +162,22 @@ const { summarize, absences, lastSession, countItems, readSidebar } = require('.
 console.log('journal : OK')
 
 // Vue 3D : dans une pièce fermée, seules les faces intérieures partent, et rien de l'extérieur
-const { scan, RADIUS, DOWN } = require('./scene')
+const { scan, RADIUS, below } = require('./scene')
 {
   const registry = require('prismarine-registry')('1.21.4'), id = n => registry.blocksByName[n].defaultState
   const stone = id('stone'), air = id('air')
   const room = (x, y, z) => Math.abs(x) <= 2 && Math.abs(z) <= 2 && y >= 0 && y <= 2 ? air : stone
   const s = scan(registry, room, { x: 0, y: 0, z: 0 })
-  assert.strictEqual(s.blocks.length / 5, 25 * 2 + 4 * 5 * 3)
+  const DOWN = below(RADIUS)
+  assert.strictEqual(s.blocks.length / 6, 25 * 2 + 4 * 5 * 3)
   assert.strictEqual(s.roof, DOWN + 3)
-  for (let i = 0; i < s.blocks.length; i += 5) if (s.blocks[i + 1] === DOWN - 1) assert.strictEqual(s.blocks[i + 4], 1) // sol : face du haut
-  assert.deepStrictEqual(s.palette, [{ name: 'stone', props: {} }])
+  for (let i = 0; i < s.blocks.length; i += 6) if (s.blocks[i + 1] === DOWN - 1) assert.strictEqual(s.blocks[i + 3], 1) // sol : face du haut
+  assert.deepStrictEqual(s.palette, [{ name: 'stone', props: {}, wall: true }])
   assert.strictEqual(s.origin[0], -RADIUS)
+  // au plus loin, les coordonnées et les faces tiennent encore sur un octet
+  const far = scan(registry, (x, y) => y < 0 ? stone : air, { x: 0, y: 0, z: 0 }, 96)
+  assert.strictEqual(far.blocks.length / 6, 193 * 193)
+  assert.deepStrictEqual([...far.blocks.slice(-6)], [192, below(96) - 1, 192, 1, 0, 0])
 }
 console.log('vue 3D : OK')
 

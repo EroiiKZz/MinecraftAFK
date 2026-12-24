@@ -188,7 +188,9 @@ body:not([data-view=activite]) #activite, body:not([data-view=vue3d]) #vue3d, bo
 #labels span { position: absolute; left: 0; top: 0; padding: 0 6px; border-radius: 3px; background: oklch(0.151 0.005 220 / 75%); font-size: 12px; white-space: nowrap; }
 #labels .me { color: var(--citron); }
 #glEmpty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; }
-#glTools { position: absolute; right: 12px; top: 12px; display: flex; gap: 8px; }
+#glTools { position: absolute; inset: 12px 12px auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; pointer-events: none; }
+#glTools > * { pointer-events: auto; }
+#range { background: var(--flottant); font-size: 12px; font-weight: 500; }
 #glTools button { background: var(--flottant); }
 #glTools button[aria-pressed=true] { color: var(--citron); }
 

@@ -53,6 +53,7 @@ function go (v) { // tout de suite, sans attendre « hashchange » : la vue doit
   location.hash = v
   applyView()
 }
+const askScene = () => send({ type: 'view3d', on: view === 'vue3d' && !document.hidden, radius: View3D.radius() })
 function applyView () {
   view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'direct'
   document.body.dataset.view = view
@@ -63,7 +64,7 @@ function applyView () {
   dockChat()
   if (view === 'activite') askActivity()
   View3D.show(view === 'vue3d')
-  send({ type: 'view3d', on: view === 'vue3d' && !document.hidden })
+  askScene()
   if (pinned) toBottom()
 }
 // Un seul chat, le même partout : il passe à côté de la vue 3D quand elle est ouverte, avec ses filtres, sa recherche et la saisie en cours
@@ -101,7 +102,7 @@ for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstar
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) lastInput = Date.now()
   sayPresence()
-  send({ type: 'view3d', on: view === 'vue3d' && !document.hidden })
+  askScene()
 })
 setInterval(() => sayPresence(), 30000)
 
@@ -525,4 +526,4 @@ function renderInventory () {
 }
 $('close').onclick = () => send({ type: 'close' })
 
-document.addEventListener('DOMContentLoaded', () => { setChat3d(localStorage.chat3d !== '0'); connectWs(); applyView() }) // une fois activity.js et view3d.js chargés
+document.addEventListener('DOMContentLoaded', () => { setChat3d(localStorage.chat3d !== '0'); View3D.onAsk(askScene); connectWs(); applyView() }) // une fois activity.js et view3d.js chargés

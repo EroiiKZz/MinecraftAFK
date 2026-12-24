@@ -172,6 +172,13 @@
     <div id="labels" aria-hidden="true"></div>
     <p id="glEmpty" class="empty"></p>
     <div id="glTools">
+      <select id="range" aria-label="Distance d’affichage" title="Distance d’affichage. Plus elle est grande, plus la vue demande de calcul.">
+        <option value="20" selected>1 chunk (léger)</option>
+        <option value="32">2 chunks</option>
+        <option value="48">3 chunks</option>
+        <option value="64">4 chunks</option>
+        <option value="96">6 chunks (lourd)</option>
+      </select>
       <button type="button" id="roof" aria-pressed="false" hidden>Masquer le plafond</button>
       <button type="button" id="glReset">Recentrer</button>
       <button type="button" id="chatToggle" aria-pressed="true" title="Afficher ou masquer le chat">Chat</button>
@@ -179,7 +186,7 @@
   </div>
   <div id="chatDock"></div>
   </div>
-  <p class="hint">Glisse pour tourner, molette ou pincement pour zoomer. L’image n’est redessinée que si quelque chose bouge.</p>
+  <p class="hint">Glisse pour tourner, molette ou pincement pour zoomer. L’image n’est redessinée que si quelque chose bouge. <span id="rangeHint"></span></p>
 </section>
 
 <section id="serveurs" class="view" aria-label="Serveurs">
