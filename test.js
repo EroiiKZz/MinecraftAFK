@@ -162,7 +162,7 @@ const { summarize, absences, lastSession, countItems, readSidebar } = require('.
 console.log('journal : OK')
 
 // Vue 3D : dans une pièce fermée, seules les faces intérieures partent, et rien de l'extérieur
-const { scan, RADIUS, below } = require('./scene')
+const { scan, entities, RADIUS, below } = require('./scene')
 {
   const registry = require('prismarine-registry')('1.21.4'), id = n => registry.blocksByName[n].defaultState
   const stone = id('stone'), air = id('air')
@@ -178,6 +178,14 @@ const { scan, RADIUS, below } = require('./scene')
   const far = scan(registry, (x, y) => y < 0 ? stone : air, { x: 0, y: 0, z: 0 }, 96)
   assert.strictEqual(far.blocks.length / 6, 193 * 193)
   assert.deepStrictEqual([...far.blocks.slice(-6)], [192, below(96) - 1, 192, 1, 0, 0])
+}
+// Le bot est toujours dans la liste, même dans une foule de zone AFK ou retiré des entités par le serveur
+const spot = { x: 0, y: 64, z: 0 }, crowd = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, type: 'player', username: `J${i}`, position: spot }))
+const self = { id: 99, type: 'player', username: 'Moi', position: spot }
+for (const known of [[...crowd, self], crowd]) {
+  const seen = entities({ entity: self, entities: Object.fromEntries(known.map(e => [e.id, e])) }, {}, 20)
+  assert.deepEqual(seen.filter(e => e.me).map(e => e.player), ['Moi'])
+  assert.equal(seen.length, 41)
 }
 console.log('vue 3D : OK')
 

@@ -94,15 +94,17 @@ async function scanGently (...args) {
 }
 
 const round = n => Math.round(n * 20) / 20
-// Joueurs et mobs proches, les plus près d'abord
+// Le bot puis les joueurs et mobs proches, les plus près d'abord. Le bot y est toujours : la caméra le suit,
+// même noyé dans la foule d'une zone AFK ou retiré de la liste des entités par le serveur
 function entities (bot, skins, radius) {
   const me = bot.entity.position
-  return Object.values(bot.entities)
-    .filter(e => e.position && (e === bot.entity || (e.type !== 'other' && e.type !== 'object' && e.type !== 'orb' && e.type !== 'projectile' && e.name !== 'armor_stand')))
+  const others = Object.values(bot.entities)
+    .filter(e => e.position && e.id !== bot.entity.id && e.type !== 'other' && e.type !== 'object' && e.type !== 'orb' && e.type !== 'projectile' && e.name !== 'armor_stand')
     .map(e => ({ e, d: Math.max(Math.abs(e.position.x - me.x), Math.abs(e.position.z - me.z)) }))
     .filter(({ e, d }) => d <= radius && Math.abs(e.position.y - me.y) < above(radius))
-    .sort((a, b) => a.d - b.d).slice(0, 40)
-    .map(({ e }) => ({
+    .sort((a, b) => a.d - b.d).slice(0, 40).map(({ e }) => e)
+  return [bot.entity, ...others]
+    .map(e => ({
       me: e === bot.entity || undefined,
       player: e.type === 'player' ? (e.username ?? bot.username) : undefined,
       ...(e.type === 'player' ? skins[e.username ?? bot.username] : null), // { skin, slim }
@@ -195,4 +197,4 @@ function watchScene (bot, { radii, skins, emit }) {
   return { refresh: (radius = 'all') => tick(radius) }
 }
 
-module.exports = { scan, scanSteps, watchScene, RADIUS, RADII, above, below }
+module.exports = { scan, scanSteps, entities, watchScene, RADIUS, RADII, above, below }

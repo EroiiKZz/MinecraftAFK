@@ -9,7 +9,8 @@ const View3D = (() => {
   let gl, program, loc, atlasTex, shown = false, connected = false, queued = false
   let scene = null, list = [], solid = null, glass = null, cut = false, buildTimer = null, ask = () => {}
   let yaw = 0.7, pitch = 0.6, dist = 16, away = 16, // away : distance réelle, plus courte que dist devant un mur
-    target = [0, 0, 0], view = null
+    target = [0, 0, 0], view = null,
+    pan = [0, 0, 0] // décalage de la caméra par rapport au bot, gardé quand il bouge
 
   /* ---------- Textures : toutes dans une seule image, 64 x 64 cases de 16 pixels ---------- */
   const ATLAS = 1024, CELL = 16
@@ -260,7 +261,7 @@ const View3D = (() => {
       for (const [key, shape] of shapes) if (!used.has(key)) { free(shape.mesh); shapes.delete(key) }
     }
     const me = list.find(e => e.me)
-    if (me) target = me.at.map((c, k) => c - scene.origin[k] + (k === 1 ? 1 : 0))
+    if (me) target = me.at.map((c, k) => c - scene.origin[k] + (k === 1 ? 1 : 0) + pan[k])
     redraw()
   }
   function drawEntities () {
@@ -348,7 +349,9 @@ void main() { if (h > cut) discard; vec4 x = texture(a, u); if (x.a < low) disca
   }
   // Comme en F5 : la caméra s'arrête devant le mur qui cacherait le bot.
   // Un mur vu de dos ne compte pas, il n'est pas dessiné : une pièce fermée se regarde toujours de l'extérieur.
+  // Caméra déplacée à la main : plus de butée, sinon elle sauterait à chaque mur croisé.
   function freeDistance (back) {
+    if (pan.some(Boolean)) return dist
     const { walls, W, H } = scene, roof = cut && scene.roof != null ? scene.roof : Infinity
     const wallAt = ([x, y, z]) => x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < W ? walls[(y * W + z) * W + x] : 0
     const flat = Math.hypot(back[0], back[2]) || 1, side = [-back[2] / flat * 0.3, back[0] / flat * 0.3]
@@ -369,11 +372,14 @@ void main() { if (h > cut) discard; vec4 x = texture(a, u); if (x.a < low) disca
     }
     return Math.max(1.2, Math.min(dist, best))
   }
+  function axes () {
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw)
+    return { back: [sy * cp, sp, cy * cp], right: [cy, 0, -sy], up: [-sy * sp, cp, -cy * sp] }
+  }
   // projection x caméra, en colonnes
   function matrix (aspect) {
     const f = 1 / Math.tan(0.45), near = 0.1, far = 900
-    const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw)
-    const back = [sy * cp, sp, cy * cp], right = [cy, 0, -sy], up = [-sy * sp, cp, -cy * sp]
+    const { back, right, up } = axes()
     away = freeDistance(back)
     const eye = target.map((c, i) => c + back[i] * away)
     const dot = v => -(v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2])
@@ -431,7 +437,16 @@ void main() { if (h > cut) discard; vec4 x = texture(a, u); if (x.a < low) disca
     if (zoom !== 1) dist = Math.max(3, Math.min(Math.max(45, (scene?.radius ?? 20) * 1.8), (zoom < 1 ? Math.min(dist, away) : dist) * zoom))
     redraw()
   }
+  // Déplacement en pixels : le décor suit la souris
+  function slide (dx, dy) {
+    if (!scene) return
+    if (!pan.some(Boolean)) dist = away // part de là où la caméra se trouve, même arrêtée par un mur
+    const { right, up } = axes(), unit = 2 * away * Math.tan(0.45) / (canvas.clientHeight || 1), max = scene.radius ?? 20
+    pan = pan.map((c, i) => Math.max(-max, Math.min(max, c + (up[i] * dy - right[i] * dx) * unit)))
+    moveEntities()
+  }
   const fingers = new Map()
+  canvas.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault() }) // pas de défilement automatique au clic molette
   canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]) }
   canvas.onpointerup = canvas.onpointercancel = e => fingers.delete(e.pointerId)
   canvas.onpointermove = e => {
@@ -440,15 +455,21 @@ void main() { if (h > cut) discard; vec4 x = texture(a, u); if (x.a < low) disca
     const other = [...fingers].find(([id]) => id !== e.pointerId)?.[1], now = [e.clientX, e.clientY]
     fingers.set(e.pointerId, now)
     const gap = p => Math.max(10, Math.hypot(p[0] - other[0], p[1] - other[1]))
-    if (other) move(0, 0, gap(old) / gap(now))
+    if (other) {
+      slide((now[0] - old[0]) / 2, (now[1] - old[1]) / 2)
+      move(0, 0, gap(old) / gap(now))
+    } else if (e.buttons & 4 || e.shiftKey) slide(now[0] - old[0], now[1] - old[1])
     else move((now[0] - old[0]) * 0.008, (now[1] - old[1]) * 0.008)
   }
   canvas.addEventListener('wheel', e => { e.preventDefault(); move(0, 0, Math.exp(e.deltaY * 0.001)) }, { passive: false })
   canvas.onkeydown = e => {
     const step = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1], '+': [0, 0, 0.85], '-': [0, 0, 1.18] }[e.key]
-    if (step) { e.preventDefault(); move(...step) }
+    if (!step) return
+    e.preventDefault()
+    if (e.shiftKey && !step[2]) slide(-step[0] * 200, step[1] * 300)
+    else move(...step)
   }
-  $('glReset').onclick = () => { yaw = 0.7; pitch = 0.6; dist = 16; redraw() }
+  $('glReset').onclick = () => { yaw = 0.7; pitch = 0.6; dist = 16; pan = [0, 0, 0]; moveEntities() }
   function setCut (on) {
     cut = on
     $('roof').textContent = on ? 'Afficher le plafond' : 'Masquer le plafond'
@@ -463,6 +484,7 @@ void main() { if (h > cut) discard; vec4 x = texture(a, u); if (x.a < low) disca
   function message (text) { $('glEmpty').hidden = false; $('glEmpty').textContent = text }
   function clear () {
     scene = null
+    pan = [0, 0, 0]
     list = []
     $('labels').replaceChildren()
     $('roof').hidden = true
@@ -505,6 +527,8 @@ void main() { if (h > cut) discard; vec4 x = texture(a, u); if (x.a < low) disca
       s.H = H
       s.walls = new Uint8Array(W * W * H) // faces visibles des blocs qui bouchent la vue
       for (let i = 0, b = s.blocks; i < b.length; i += 6) if (s.palette[b[i + 4] | b[i + 5] << 8].wall) s.walls[(b[i + 1] * W + b[i + 2]) * W + b[i]] = b[i + 3] | 64
+      // parti ailleurs (/afk, /spawn…) : la caméra revient sur le bot
+      if (scene && s.origin.some((c, k) => Math.abs(c - scene.origin[k]) > s.radius)) pan = [0, 0, 0]
       scene = s
       $('roof').hidden = s.roof == null
       if (hadRoof !== (s.roof != null)) setCut(s.roof != null) // sous un plafond, on le retire d'office
