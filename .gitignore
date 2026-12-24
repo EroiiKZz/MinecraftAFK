@@ -6,3 +6,4 @@ viaproxy/
 cache/
 *.zip
 activity.jsonl*
+chat.jsonl*

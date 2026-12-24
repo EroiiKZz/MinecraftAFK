@@ -21,11 +21,12 @@ const handlers = {
   activity: m => renderActivity(m.summary),
   scene: m => View3D.setScene(m),
   entities: m => View3D.setEntities(m.list),
-  init (m) { sayPresence(true); applyView(); $('log').replaceChildren(); lastDay = ''; pinned = true; missed = 0; $('newer').hidden = true; m.history.forEach(addLine); setStatus(m.status, m.since) },
+  init (m) { sayPresence(true); applyView(); $('log').replaceChildren(); lastDay = ''; missed = 0; $('newer').hidden = true; pinned = noOlder = false; loadingOlder = true; m.history.forEach(addLine); missed = 0; $('newer').hidden = true; loadingOlder = false; pinned = true; toBottom(); setStatus(m.status, m.since) },
   servers (m) { ({ servers, current, versions, proxyVersions, parloirIds } = m); renderServers(m.last); if (view === 'activite') askActivity() }, // à l'ouverture, le serveur choisi n'est connu qu'ici
   saved (m) { $('serverSel').value = m.id; fillForm(null); updateConnection() },
   error: m => toast(m.message),
   searchResults: renderResults,
+  older: m => addOlder(m.lines),
   chat (m) { addLine(m); if (m.alert) notify(m.html) },
   hud: renderHud,
   status: m => setStatus(m.status, m.since),
@@ -221,10 +222,38 @@ function addLine (m) {
   const day = DAY.format(m.time)
   if (day !== lastDay) { lastDay = day; log.append(el('div', { className: 'day', textContent: day })) }
   const row = messageEl(m, HOUR)
+  row.dataset.n = m.n
   log.append(row)
-  while (log.children.length > 500) log.firstChild.remove()
+  while (pinned && log.children.length > 1000) { log.firstChild.remove(); noOlder = false } // pas pendant qu'on relit plus haut
   if (pinned) toBottom()
   else if (row.offsetParent) { $('newer').hidden = false; $('newer').textContent = ++missed > 1 ? `${missed} nouveaux messages` : '1 nouveau message' }
+}
+// En remontant, les messages plus anciens arrivent par paquets, sans bouger ce qu'on est en train de lire
+let loadingOlder = false, noOlder = false
+function askOlder () {
+  const first = $('log').querySelector('[data-n]')
+  if (loadingOlder || noOlder || !first || $('log').hidden || $('log').scrollTop > 200) return
+  loadingOlder = true
+  send({ type: 'older', before: Number(first.dataset.n) })
+}
+function addOlder (lines) {
+  const log = $('log'), first = log.querySelector('[data-n]')
+  loadingOlder = false
+  noOlder = !lines.length
+  if (noOlder || lines.at(-1).n >= Number(first?.dataset.n)) return // réponse d'avant une reconnexion de la page
+  const block = document.createDocumentFragment()
+  let day = ''
+  for (const m of lines) {
+    if (DAY.format(m.time) !== day) { day = DAY.format(m.time); block.append(el('div', { className: 'day', textContent: day })) }
+    const row = messageEl(m, HOUR)
+    row.dataset.n = m.n
+    block.append(row)
+  }
+  if (log.firstChild.className === 'day' && log.firstChild.textContent === day) log.firstChild.remove()
+  const fromBottom = log.scrollHeight - log.scrollTop
+  log.prepend(block)
+  log.scrollTop = log.scrollHeight - fromBottom
+  askOlder() // un filtre peut cacher tout le paquet
 }
 for (const b of $('filters').children) {
   b.onclick = () => {
@@ -242,6 +271,7 @@ $('log').onscroll = () => {
   const log = $('log')
   pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40
   if (pinned) { missed = 0; $('newer').hidden = true }
+  askOlder()
 }
 new ResizeObserver(() => { if (pinned) toBottom() }).observe($('log')) // la barre d'action ou la fenêtre change la hauteur
 document.fonts.addEventListener('loadingdone', () => { if (pinned) toBottom() }) // la police arrive après les messages et change leur hauteur

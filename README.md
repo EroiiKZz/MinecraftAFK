@@ -26,7 +26,7 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
 
 - **Vues** : Direct (chat, inventaire, joueurs), Activité, Vue 3D et Serveurs, en haut de la page. Sur téléphone, elles passent en bas
   de l'écran, avec le sac et les joueurs à part. Le bouton « Inventaire » du chat masque l'inventaire ; un menu ouvert le fait revenir.
-- **Activité** : ce qui s'est passé pendant cette connexion, pendant ta dernière absence, sur 24 h ou sur 7 jours : temps connecté, frise de la connexion,
+- **Activité** : ce qui s'est passé sur 24 h (par défaut), 7 ou 30 jours, depuis la dernière connexion ou pendant ta dernière absence : temps connecté, frise de la connexion,
   coupures et leur raison, mentions, niveaux et différence d'inventaire entre le début et la fin.
   Une absence commence quand la page est fermée, cachée ou sans activité depuis 5 min, et compte à partir de 10 min.
   « Au lobby » veut dire que la boussole du serveur est dans la barre rapide. Le journal reste sur ton PC (`activity.jsonl`, 30 jours, jamais envoyé sur git).
@@ -88,6 +88,8 @@ Au lancement suivant, le bot se reconnecte tout seul au dernier serveur utilisé
 - **Recherche** : le champ au-dessus du chat cherche dans tout l'historique du serveur choisi dans la liste
   (sans tenir compte des majuscules ni des accents), du plus récent au plus ancien. Elle couvre les logs du site
   et l'historique de [Parloir](#parloir). « Retour au chat » ou Échap pour revenir.
+- **Historique du chat** : les 5000 derniers messages restent dans `chat.jsonl` (jamais envoyé sur git) et reviennent après un redémarrage.
+  Remonte dans le chat pour charger les plus anciens ; au-delà, la recherche couvre tous les logs.
 - **Logs** : tout le chat, les messages envoyés et les événements (kick, déconnexion…) vont dans `logs/AAAA-MM-JJ.log`.
   Les lignes d'alerte commencent par `[!]`. Les mots de passe des serveurs et les arguments de `/login` sont masqués.
 

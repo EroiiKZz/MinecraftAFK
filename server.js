@@ -17,6 +17,7 @@ const { openJournal, summarize, absences, lastSession, countItems, BEAT } = requ
 const { watchScene } = require('./scene')
 const { countMobs } = require('./mobs')
 const { isLocal } = require('./lan')
+const { openChat, fromLogs } = require('./chatlog')
 
 // Liste des serveurs, modifiée depuis la page et enregistrée dans servers.json
 const SERVERS = path.join(__dirname, 'servers.json')
@@ -148,7 +149,6 @@ const wss = new WebSocketServer({ server, verifyClient: fromOurPage })
 let bot = null
 let status = 'déconnecté'
 let since = null // début de la connexion en cours
-const history = [] // 200 dernières lignes, renvoyées à chaque nouvel onglet
 
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg))
 const broadcast = msg => wss.clients.forEach(ws => send(ws, msg))
@@ -156,6 +156,8 @@ const broadcast = msg => wss.clients.forEach(ws => send(ws, msg))
 // Logs texte : un fichier par jour dans logs/, horodaté à l'heure locale
 const LOGS = path.join(__dirname, 'logs')
 fs.mkdirSync(LOGS, { recursive: true })
+const chat = openChat(path.join(__dirname, 'chat.jsonl'), { seed: fromLogs(LOGS, esc) }) // chatlog.js : survit aux redémarrages
+const PAGE = 300 // messages envoyés à la fois : à l'ouverture, puis en remontant le chat
 // Mots de passe à masquer partout : ceux des serveurs, et ceux tapés à la main dans le chat (un serveur peut les renvoyer)
 const typed = new Set()
 function mask (text) {
@@ -218,10 +220,8 @@ function headOf (text, heads) {
 }
 
 function log (html, text, alert = false, head = null) {
-  const line = { html: mask(html), alert, head, time: Date.now() }
+  const line = chat.add({ html: mask(html), alert, head, time: Date.now() })
   if (alert) note({ k: 'mention', text: mask(text), head })
-  history.push(line)
-  if (history.length > 200) history.shift()
   broadcast({ type: 'chat', ...line })
   writeLog((alert ? '[!] ' : '') + text)
 }
@@ -277,11 +277,11 @@ function updatePresence () {
   const last = here && absences(journal.entries()).at(-1)
   if (last && Date.now() - last.to < 1000) broadcast({ type: 'welcome', summary: activity('absence', store.last) })
 }
-// Bilan demandé par la page : depuis la connexion, dernière absence, 24 h ou 7 jours
+// Bilan demandé par la page : 24 h, 7 ou 30 jours, connexion en cours ou dernière absence
 function activity (range, id) {
   noteMobs()
   const now = Date.now()
-  let from = now - (range === 'week' ? 7 : 1) * 864e5, to = now
+  let from = now - ({ week: 7, month: 30 }[range] ?? 1) * 864e5, to = now
   if (range === 'absence') {
     const last = absences(journal.entries()).at(-1)
     if (!last) return { range, empty: true }
@@ -645,7 +645,7 @@ async function connect (id, again = false) {
 }
 
 wss.on('connection', ws => {
-  send(ws, { type: 'init', history, status, since })
+  send(ws, { type: 'init', history: chat.last(PAGE), status, since })
   send(ws, serversMsg())
   if (bot?.health != null) send(ws, healthMsg())
   if (bot?.time?.timeOfDay != null) send(ws, { type: 'sky', time: bot.time.timeOfDay })
@@ -658,6 +658,7 @@ wss.on('connection', ws => {
     if (m.type === 'connect') return connect(m.id)
     if (m.type === 'disconnect') return disconnect()
     if (m.type === 'presence') { ws.here = !!m.here; return updatePresence() }
+    if (m.type === 'older') return send(ws, { type: 'older', lines: chat.before(Number(m.before), PAGE) })
     if (m.type === 'activity') return send(ws, { type: 'activity', summary: activity(m.range, m.id) })
     if (m.type === 'view3d') {
       ws.view3d = !!m.on

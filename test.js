@@ -234,3 +234,24 @@ console.log('mobs des spawners : OK')
   for (const ip of ['8.8.8.8', '172.32.0.1', '192.169.0.1', '::ffff:8.8.8.8', '2a02:a03f::1', '', undefined]) assert(!isLocal(ip), String(ip))
   console.log('accès local : OK')
 }
+
+// Historique du chat : relu après un redémarrage, repris des logs la première fois, et de taille bornée
+const { openChat, fromLogs } = require('./chatlog')
+{
+  const fs = require('fs'), path = require('path')
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'chat-')), file = path.join(dir, 'chat.jsonl')
+  fs.writeFileSync(path.join(dir, '2026-12-23.log'), '[23:59:58] {Viking} <Bob> a\n[23:59:59] {Viking} [envoyé] /spawn\n')
+  fs.writeFileSync(path.join(dir, '2026-12-24.log'), '[00:00:01] {Viking} [!] <Bob> b\n[00:00:02] » c\n')
+  const seed = fromLogs(dir, t => t.toUpperCase())
+  const chat = openChat(file, { keep: 4, seed })
+  assert.deepStrictEqual(chat.last(9).map(l => [l.n, l.html, l.alert]), [[0, '<BOB> A', false], [1, '<BOB> B', true], [2, '» C', false]])
+  for (let i = 0; i < 20; i++) chat.add({ html: 'm' + i, alert: false, head: null, time: i })
+  assert(fs.readFileSync(file, 'utf8').split('\n').length <= 9)
+  fs.appendFileSync(file, '{"coup')
+  const again = openChat(file, { keep: 4, seed })
+  assert.deepStrictEqual(again.last(9).map(l => l.html), ['m16', 'm17', 'm18', 'm19'])
+  assert.deepStrictEqual(again.before(2, 1).map(l => l.html), ['m17'])
+  assert.strictEqual(again.add({ html: 'x' }).n, 4)
+  fs.rmSync(dir, { recursive: true })
+}
+console.log('historique du chat : OK')

@@ -2,7 +2,7 @@
 // Vue « Activité » : bilan d'une période et frise de la connexion. Les calculs sont dans activity.js, côté serveur.
 const STATES = { jeu: 'En jeu', lobby: 'Au lobby', coupe: 'Coupé', arret: 'Déconnecté par toi', ferme: 'Pas de relevé' }
 const WHEN = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-let range = 'session'
+let range = 'day'
 const NUM = new Intl.NumberFormat('fr-FR')
 const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`
 function duration (ms) {
@@ -17,7 +17,8 @@ function setRange (r) {
   range = r
   for (const b of $('ranges').children) b.setAttribute('aria-pressed', b.dataset.range === r)
 }
-for (const b of $('ranges').children) b.onclick = () => { setRange(b.dataset.range); askActivity() }
+for (const b of $('ranges').children) b.onclick = () => { setRange(localStorage.actRange = b.dataset.range); askActivity() }
+if ([...$('ranges').children].some(b => b.dataset.range === localStorage.actRange)) setRange(localStorage.actRange)
 setInterval(() => { if (document.body.dataset.view === 'activite' && !document.hidden) askActivity() }, 60000)
 
 function renderActivity (s) {
@@ -227,7 +228,6 @@ function showWelcome (s) {
     spawned && `${NUM.format(spawned)} mob${spawned > 1 ? 's' : ''} de spawner`
   ].filter(Boolean).join(', ') + '.'
   $('welcome').hidden = false
-  setRange('absence')
 }
 $('welcomeClose').onclick = () => { $('welcome').hidden = true }
-$('welcome').querySelector('a').onclick = () => { $('welcome').hidden = true }
+$('welcome').querySelector('a').onclick = () => { $('welcome').hidden = true; setRange('absence') } // ce détail-là seulement : ta période habituelle reste enregistrée
